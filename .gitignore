@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.svelte-kit/
+build/
+.env
+.env.*
+!.env.example
+coverage/
+work/
+outputs/
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
