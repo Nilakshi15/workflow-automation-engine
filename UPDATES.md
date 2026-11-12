@@ -5,6 +5,40 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-12 — Tenant-scoped persistence layer (Member 4)
+
+Branch: `feat/data-tenant-repository` (stacked on
+`feat/orchestration-state-and-handlers`, PR into that branch until it merges)
+
+### Added
+
+- New package `packages/data` (`@workflow/data`):
+  - `src/types.ts` / `src/schemas.ts` — document types and Zod schemas for
+    organizations, memberships, workflows, immutable versions, runs, step
+    attempts, and audit events (status names mirror `apps/worker/src/state.ts`).
+  - `src/repository.ts` — the `WorkflowRepository` contract: every method is
+    tenant-scoped, cross-tenant access returns null/empty, publishing freezes
+    an immutable version, run creation is idempotent per idempotency key,
+    and step attempts are keyed by `runId + stepId + attempt`.
+  - `src/memory.ts` — in-memory implementation of the same contract, used by
+    tests and Docker-free development; returns deep copies so stored
+    versions cannot be mutated through a returned reference.
+  - `src/mongo.ts` — MongoDB implementation plus `INDEX_SPECS` /
+    `ensureIndexes`: unique `(tenantId, workflowId, version)`,
+    `(tenantId, idempotencyKey)`, `(tenantId, userId)`, and
+    `(runId, stepId, attempt)` indexes, tenant-first query indexes.
+- Tests: tenant isolation suite (tenant B cannot read/update/publish/run
+  tenant A's data), version immutability, run idempotency, duplicate-delivery
+  attempt upserts, and index-contract tests — 10 new tests.
+
+### Notes
+
+- No Docker/MongoDB is available in the current dev sandbox, so the Mongo
+  implementation is compile- and contract-tested here; live integration
+  tests against Docker Compose remain a follow-up (see below).
+- API routes and worker persistence wiring are the next step; routes must
+  use this repository and never build raw Mongo queries.
+
 ## 2026-11-12 — Orchestration foundation (Member 3) + data model design (Member 4)
 
 Branch: `feat/orchestration-state-and-handlers` (PR into `dev`)

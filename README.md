@@ -8,10 +8,12 @@ exponential backoff, and reverse-order compensation when a step fails.
 > work today; sections marked **Planned** are the four-week MVP roadmap in
 > [`docs/TEAM_PLAN.md`](docs/TEAM_PLAN.md).
 
-> **Latest update (2026-11-12):** orchestration foundation landed — run/step state
-> machines, registered handlers for all palette step kinds, and bounded exponential
-> backoff in the worker, plus the MongoDB data-model design. Details in
-> [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md) and [`UPDATES.md`](UPDATES.md).
+> **Latest update (2026-11-12):** orchestration foundation (state machines,
+> handlers, backoff) and the tenant-scoped persistence layer
+> (`@workflow/data`: schemas, MongoDB indexes, repository with in-memory and
+> Mongo implementations, tenant-isolation tests). Details in
+> [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md),
+> [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md), and [`UPDATES.md`](UPDATES.md).
 
 ## Problem statement
 
@@ -42,9 +44,10 @@ This project makes the process explicit and recoverable:
 | Retry policy: bounded exponential backoff, 1s -> 2s capped at 30s (`apps/worker/src/backoff.ts`) | Implemented |
 | Health endpoints (`/health/live`, `/health/ready`) | Implemented |
 | MongoDB and Redis via Docker Compose (single-node replica set) | Implemented |
-| MongoDB data model and tenant-isolation design ([`docs/DATA_MODEL.md`](docs/DATA_MODEL.md)) | Designed |
-| Draft saving and immutable published versions | Planned (Week 2) |
-| Organization/tenant model with tenant-scoped queries | Planned (Weeks 1-2) |
+| MongoDB data model and tenant-isolation design ([`docs/DATA_MODEL.md`](docs/DATA_MODEL.md)) | Implemented (`@workflow/data`) |
+| Tenant-scoped repository: draft save, immutable publish, idempotent runs and attempts | Implemented (`@workflow/data`; API wiring Week 2) |
+| Draft saving and immutable published versions | Repository implemented; API routes planned (Week 2) |
+| Organization/tenant model with tenant-scoped queries | Repository implemented; auth/middleware planned (Weeks 1-2) |
 | Run creation, queue dispatch, persisted step state, execution timeline | Planned (Week 3) |
 | Compensation execution and idempotent step-attempt persistence | Planned (Week 3) |
 | Run filters, cancellation, structured logs, worker-restart recovery | Planned (Week 4) |
@@ -106,6 +109,7 @@ workflow-automation-engine/
 │       └── src/                #   main.ts, handlers.ts, state.ts, backoff.ts (+ tests)
 ├── packages/
 │   ├── shared/                 # Graph schemas, types, validation (@workflow/shared)
+│   ├── data/                   # Tenant-scoped persistence: schemas, indexes, repository (@workflow/data)
 │   └── config/                 # tsconfig base, environment loading (@workflow/config)
 ├── docs/
 │   ├── TEAM_PLAN.md            # Team plan, roadmap, and collaboration workflow

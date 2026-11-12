@@ -1,0 +1,219 @@
+import { randomUUID } from "node:crypto";
+import { workflowDefinitionSchema } from "@workflow/shared";
+import type { WorkflowRepository, CreateRunInput, StepAttemptPatch } from "./repository.js";
+import type {
+  AuditEventDoc,
+  RunDoc,
+  RunStatus,
+  StepAttemptDoc,
+  WorkflowDoc,
+  WorkflowVersionDoc,
+} from "./types.js";
+
+/** Deep clone so callers can never mutate stored documents (or versions). */
+const clone = <T>(value: T): T => structuredClone(value);
+
+function assertValidDefinition(definition: unknown): void {
+  const parsed = workflowDefinitionSchema.safeParse(definition);
+  if (!parsed.success) {
+    throw new Error(`Invalid workflow definition: ${parsed.error.issues[0]?.message ?? "unknown error"}`);
+  }
+}
+
+/**
+ * In-memory WorkflowRepository. Used by tests (including the tenant
+ * isolation suite) and local development without Docker; it implements the
+ * exact same contract as the MongoDB repository in mongo.ts, including
+ * tenant scoping, immutable versions, run idempotency keys, and the
+ * (runId, stepId, attempt) attempt key. Documents are cloned in and out so
+ * stored state cannot be mutated through a returned reference.
+ */
+export class InMemoryWorkflowRepository implements WorkflowRepository {
+  private workflows = new Map<string, WorkflowDoc>();
+  private versions = new Map<string, WorkflowVersionDoc>();
+  private runs = new Map<string, RunDoc>();
+  private attempts = new Map<string, StepAttemptDoc>();
+  private auditEvents = new Map<string, AuditEventDoc>();
+
+  /** Storage key that always includes the tenant (attempts key on the run instead). */
+  private key(tenantId: string, id: string): string {
+    return `${tenantId}:${id}`;
+  }
+
+  async createWorkflow(tenantId: string, name: string, draft: WorkflowDoc["draft"]): Promise<WorkflowDoc> {
+    assertValidDefinition(draft);
+    const now = new Date();
+    const doc: WorkflowDoc = {
+      id: randomUUID(),
+      tenantId,
+      name,
+      draft: clone(draft),
+      latestVersion: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.workflows.set(this.key(tenantId, doc.id), doc);
+    return clone(doc);
+  }
+
+  async listWorkflows(tenantId: string): Promise<WorkflowDoc[]> {
+    return [...this.workflows.values()].filter((w) => w.tenantId === tenantId).map(clone);
+  }
+
+  async getWorkflow(tenantId: string, workflowId: string): Promise<WorkflowDoc | null> {
+    const doc = this.workflows.get(this.key(tenantId, workflowId));
+    return doc ? clone(doc) : null;
+  }
+
+  async updateDraft(tenantId: string, workflowId: string, draft: WorkflowDoc["draft"]): Promise<WorkflowDoc | null> {
+    assertValidDefinition(draft);
+    const doc = this.workflows.get(this.key(tenantId, workflowId));
+    if (!doc) return null;
+    doc.draft = clone(draft);
+    doc.updatedAt = new Date();
+    return clone(doc);
+  }
+
+  async publishVersion(tenantId: string, workflowId: string, publishedBy: string): Promise<WorkflowVersionDoc | null> {
+    const doc = this.workflows.get(this.key(tenantId, workflowId));
+    if (!doc) return null;
+    const version: WorkflowVersionDoc = {
+      id: randomUUID(),
+      tenantId,
+      workflowId,
+      version: doc.latestVersion + 1,
+      // Freeze a copy: later draft edits must never change this document.
+      definition: clone(doc.draft),
+      publishedAt: new Date(),
+      publishedBy,
+    };
+    doc.latestVersion = version.version;
+    doc.updatedAt = new Date();
+    this.versions.set(this.key(tenantId, version.id), version);
+    return clone(version);
+  }
+
+  async getVersion(tenantId: string, workflowId: string, version: number): Promise<WorkflowVersionDoc | null> {
+    const doc = [...this.versions.values()].find(
+      (v) => v.tenantId === tenantId && v.workflowId === workflowId && v.version === version,
+    );
+    return doc ? clone(doc) : null;
+  }
+
+  async listVersions(tenantId: string, workflowId: string): Promise<WorkflowVersionDoc[]> {
+    return [...this.versions.values()]
+      .filter((v) => v.tenantId === tenantId && v.workflowId === workflowId)
+      .sort((a, b) => a.version - b.version)
+      .map(clone);
+  }
+
+  async createRun(tenantId: string, input: CreateRunInput): Promise<{ run: RunDoc; created: boolean }> {
+    const existing = [...this.runs.values()].find(
+      (r) => r.tenantId === tenantId && r.idempotencyKey === input.idempotencyKey,
+    );
+    if (existing) return { run: clone(existing), created: false };
+
+    const workflow = await this.getWorkflow(tenantId, input.workflowId);
+    if (!workflow) throw new Error("Workflow not found for this tenant.");
+    const version = await this.getVersion(tenantId, input.workflowId, input.version);
+    if (!version) throw new Error("Workflow version not found for this tenant.");
+
+    const now = new Date();
+    const run: RunDoc = {
+      id: randomUUID(),
+      tenantId,
+      workflowId: input.workflowId,
+      version: input.version,
+      status: "pending",
+      idempotencyKey: input.idempotencyKey,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.runs.set(this.key(tenantId, run.id), run);
+    return { run: clone(run), created: true };
+  }
+
+  async getRun(tenantId: string, runId: string): Promise<RunDoc | null> {
+    const run = this.runs.get(this.key(tenantId, runId));
+    return run ? clone(run) : null;
+  }
+
+  async listRuns(tenantId: string, filter?: { status?: RunStatus }): Promise<RunDoc[]> {
+    return [...this.runs.values()]
+      .filter((r) => r.tenantId === tenantId && (!filter?.status || r.status === filter.status))
+      .map(clone);
+  }
+
+  async updateRunStatus(tenantId: string, runId: string, status: RunStatus): Promise<RunDoc | null> {
+    const run = this.runs.get(this.key(tenantId, runId));
+    if (!run) return null;
+    run.status = status;
+    run.updatedAt = new Date();
+    if (status === "running" && !run.startedAt) run.startedAt = run.updatedAt;
+    if (["succeeded", "compensated", "cancelled"].includes(status)) run.finishedAt = run.updatedAt;
+    return clone(run);
+  }
+
+  async upsertStepAttempt(
+    tenantId: string,
+    runId: string,
+    stepId: string,
+    attempt: number,
+    patch: StepAttemptPatch,
+  ): Promise<StepAttemptDoc | null> {
+    const run = this.runs.get(this.key(tenantId, runId));
+    if (!run) return null;
+    // Idempotency key from docs/DATA_MODEL.md: runId + stepId + attempt.
+    const attemptKey = `${runId}:${stepId}:${attempt}`;
+    const now = new Date();
+    const existing = this.attempts.get(attemptKey);
+    if (existing) {
+      Object.assign(existing, clone(patch), { updatedAt: now });
+      return clone(existing);
+    }
+    const doc: StepAttemptDoc = {
+      id: randomUUID(),
+      tenantId,
+      runId,
+      stepId,
+      attempt,
+      ...clone(patch),
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.attempts.set(attemptKey, doc);
+    return clone(doc);
+  }
+
+  async listStepAttempts(tenantId: string, runId: string): Promise<StepAttemptDoc[]> {
+    const run = this.runs.get(this.key(tenantId, runId));
+    if (!run) return [];
+    return [...this.attempts.values()]
+      .filter((a) => a.runId === runId)
+      .sort((a, b) => a.stepId.localeCompare(b.stepId) || a.attempt - b.attempt)
+      .map(clone);
+  }
+
+  async recordAuditEvent(
+    tenantId: string,
+    event: { actorId: string; type: string; subjectId: string; payload?: Record<string, unknown> },
+  ): Promise<AuditEventDoc> {
+    const doc: AuditEventDoc = {
+      id: randomUUID(),
+      tenantId,
+      actorId: event.actorId,
+      type: event.type,
+      subjectId: event.subjectId,
+      payload: clone(event.payload ?? {}),
+      createdAt: new Date(),
+    };
+    this.auditEvents.set(doc.id, doc);
+    return clone(doc);
+  }
+
+  async listAuditEvents(tenantId: string, subjectId?: string): Promise<AuditEventDoc[]> {
+    return [...this.auditEvents.values()]
+      .filter((e) => e.tenantId === tenantId && (!subjectId || e.subjectId === subjectId))
+      .map(clone);
+  }
+}

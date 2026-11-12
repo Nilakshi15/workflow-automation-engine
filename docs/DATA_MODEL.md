@@ -1,8 +1,14 @@
 # Data Model (Member 4 — Data & Tenancy)
 
 Design for the MongoDB persistence layer. This document is the Week 1
-deliverable that Members 1–3 code against; the schemas, indexes, and the
-tenant-scoped repository are implemented next, on top of this design.
+deliverable that Members 1–3 code against.
+
+**Status:** implemented in `packages/data` (`@workflow/data`) — Zod document
+schemas (`src/schemas.ts`), the tenant-scoped `WorkflowRepository` contract
+(`src/repository.ts`), an in-memory implementation used by tests
+(`src/memory.ts`), and the MongoDB implementation with this index set
+(`src/mongo.ts`, `ensureIndexes`). Still to do: wire the API/worker to the
+repository and add live-Mongo integration tests under Docker Compose.
 
 Guiding rules (from `docs/TEAM_PLAN.md`):
 
@@ -110,9 +116,22 @@ Append-only record of significant actions (`workflow.published`,
   publish, or run tenant B's workflows; cross-tenant ids return the same
   response as non-existent ids.
 
-## Open decisions for the team
+## Decisions
 
-1. MongoDB driver vs. a light ODM — proposal: the official `mongodb`
-   driver, keeping the repository layer explicit about tenant scoping.
+1. MongoDB driver vs. a light ODM — **decided:** the official `mongodb`
+   driver, keeping the repository layer explicit about tenant scoping
+   (implemented in `packages/data/src/mongo.ts`).
 2. Whether `draft` stays embedded in `workflows` or moves to its own
-   collection — proposal: embedded until drafts need their own history.
+   collection — **decided for now:** embedded until drafts need their own
+   history.
+
+## Remaining follow-ups
+
+- Wire `apps/api` routes and `apps/worker` persistence to
+  `WorkflowRepository` (never raw Mongo queries in routes/handlers).
+- Live-Mongo integration tests under Docker Compose (index creation,
+  unique-violation behaviour) — the repository contract tests in
+  `packages/data` already cover the semantics against the in-memory
+  implementation.
+- Tenant context middleware deriving `tenantId` from authenticated
+  membership (Week 2, with Member 2).
