@@ -1,14 +1,70 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { getHandler } from "./handlers.js";
+import { getHandler, MAX_WAIT_MS } from "./handlers.js";
+
+const ctx = (kindConfig: Record<string, unknown> = {}) => ({
+  runId: "r",
+  tenantId: "t",
+  stepId: "s",
+  attempt: 1,
+  config: kindConfig,
+});
 
 test("registered handler resolves and runs", async () => {
-  const result = await getHandler("trigger").execute({
-    runId: "r", tenantId: "t", stepId: "s", attempt: 1, config: {},
-  });
-  assert.deepEqual(result, {});
+  const result = await getHandler("trigger").execute(ctx());
+  assert.deepEqual(result, { output: { triggered: true } });
 });
 
 test("unregistered kind is rejected", () => {
   assert.throws(() => getHandler("arbitrary_script"), /No registered handler/);
+});
+
+test("every palette step kind has a registered handler", async () => {
+  for (const kind of ["trigger", "http_request", "condition", "wait", "custom_task"]) {
+    assert.equal(typeof getHandler(kind).execute, "function", kind);
+  }
+});
+
+test("wait sleeps for durationMs and reports the capped wait", async () => {
+  const started = Date.now();
+  const result = await getHandler("wait").execute(ctx({ durationMs: 20 }));
+  assert.ok(Date.now() - started >= 15);
+  assert.deepEqual(result.output, { waitedMs: 20 });
+
+  const capped = await getHandler("wait").execute(ctx({ durationMs: 0 }));
+  assert.deepEqual(capped.output, { waitedMs: 0 });
+  assert.ok(MAX_WAIT_MS > 0);
+  await assert.rejects(() => getHandler("wait").execute(ctx({ durationMs: -1 })), /durationMs/);
+});
+
+test("http_request returns a simulated response and fails on simulated errors", async () => {
+  const ok = await getHandler("http_request").execute(ctx({ url: "https://example.test/pay", method: "post" }));
+  assert.deepEqual(ok.output, { simulated: true, method: "POST", url: "https://example.test/pay", status: 200 });
+
+  await assert.rejects(
+    () => getHandler("http_request").execute(ctx({ mockStatus: 500 })),
+    /status 500/,
+  );
+  await assert.rejects(
+    () => getHandler("http_request").execute(ctx({ shouldFail: true, failureMessage: "gateway down" })),
+    /gateway down/,
+  );
+});
+
+test("custom_task deliberate failure drives the compensation demo", async () => {
+  assert.deepEqual((await getHandler("custom_task").execute(ctx())).output, { completed: true });
+  await assert.rejects(
+    () => getHandler("custom_task").execute(ctx({ shouldFail: true })),
+    /deliberate failure/,
+  );
+  // Handlers that can need undo expose compensate().
+  assert.equal(typeof getHandler("custom_task").compensate, "function");
+  assert.equal(typeof getHandler("http_request").compensate, "function");
+});
+
+test("condition reports its branch", async () => {
+  assert.deepEqual((await getHandler("condition").execute(ctx({ result: false }))).output, {
+    result: false,
+    branch: "false",
+  });
 });

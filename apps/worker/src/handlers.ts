@@ -25,9 +25,89 @@ export interface StepHandler {
 
 export type HandlerRegistry = Partial<Record<StepKind, StepHandler>>;
 
-/** Placeholder registry. Real handlers (delay, HTTP mock, deliberate failure) land in Week 3. */
+/** Longest a `wait` step may sleep, so a bad config cannot stall the worker. */
+export const MAX_WAIT_MS = 30_000;
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function shouldFail(config: Record<string, unknown>): boolean {
+  return config.shouldFail === true || config.fail === true;
+}
+
+function failureMessage(config: Record<string, unknown>, fallback: string): string {
+  return typeof config.failureMessage === "string" && config.failureMessage.length > 0
+    ? config.failureMessage
+    : fallback;
+}
+
+/**
+ * Registered handlers for every step kind in the palette (packages/shared
+ * STEP_KINDS). They are deliberately deterministic simulations — no real
+ * network calls — so the retry/compensation demo (Week 3) is repeatable:
+ *
+ * - trigger:      starts a run, always succeeds.
+ * - wait:         sleeps for `config.durationMs` (default 0, capped).
+ * - http_request: returns a simulated response (`config.mockStatus`,
+ *                 default 200; >= 400 or `shouldFail` fails the step).
+ * - condition:    reports `config.result` (default true) as its branch.
+ * - custom_task:  simulated work; `config.shouldFail: true` is the
+ *                 deliberate-failure handler used to demo compensation.
+ */
 export const handlers: HandlerRegistry = {
-  trigger: { execute: async () => ({}) },
+  trigger: {
+    execute: async () => ({ output: { triggered: true } }),
+  },
+
+  wait: {
+    execute: async (context) => {
+      const raw = context.config.durationMs ?? 0;
+      if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) {
+        throw new Error("wait step requires config.durationMs to be a finite number >= 0.");
+      }
+      const durationMs = Math.min(raw, MAX_WAIT_MS);
+      if (durationMs > 0) await delay(durationMs);
+      return { output: { waitedMs: durationMs } };
+    },
+  },
+
+  http_request: {
+    execute: async (context) => {
+      const { config } = context;
+      const method = typeof config.method === "string" ? config.method.toUpperCase() : "GET";
+      const url = typeof config.url === "string" ? config.url : "";
+      const mockStatus = typeof config.mockStatus === "number" ? config.mockStatus : 200;
+      if (shouldFail(config) || mockStatus >= 400) {
+        throw new Error(
+          failureMessage(config, `HTTP request failed with status ${mockStatus} (simulated).`),
+        );
+      }
+      return { output: { simulated: true, method, url, status: mockStatus } };
+    },
+    compensate: async () => {
+      // A simulated request has no real side effect to undo yet (Week 3).
+    },
+  },
+
+  condition: {
+    execute: async (context) => {
+      const result = typeof context.config.result === "boolean" ? context.config.result : true;
+      return { output: { result, branch: result ? "true" : "false" } };
+    },
+  },
+
+  custom_task: {
+    execute: async (context) => {
+      if (shouldFail(context.config)) {
+        throw new Error(failureMessage(context.config, "Custom task failed (deliberate failure)."));
+      }
+      return { output: { completed: true } };
+    },
+    compensate: async () => {
+      // Simulated tasks record compensation in run state (Week 3 persistence).
+    },
+  },
 };
 
 export function getHandler(kind: string, registry: HandlerRegistry = handlers): StepHandler {

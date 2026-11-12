@@ -8,6 +8,11 @@ exponential backoff, and reverse-order compensation when a step fails.
 > work today; sections marked **Planned** are the four-week MVP roadmap in
 > [`docs/TEAM_PLAN.md`](docs/TEAM_PLAN.md).
 
+> **Latest update (2026-11-12):** orchestration foundation landed — run/step state
+> machines, registered handlers for all palette step kinds, and bounded exponential
+> backoff in the worker, plus the MongoDB data-model design. Details in
+> [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md) and [`UPDATES.md`](UPDATES.md).
+
 ## Problem statement
 
 Business processes such as order fulfilment span several systems: reserve stock, charge a payment,
@@ -31,13 +36,17 @@ This project makes the process explicit and recoverable:
 | Step palette with search (Trigger, HTTP request, Condition, Wait, Custom task) | Implemented |
 | Graph validation: duplicate IDs, dangling edges, cycle detection (`POST /api/workflows/validate`) | Implemented |
 | Shared graph contract (Zod schemas and types) used by web, API, and worker | Implemented |
-| Worker process consuming a BullMQ queue through a registered-handler registry | Implemented (scaffold) |
+| Worker process consuming a BullMQ queue through a registered-handler registry | Implemented |
+| Handlers for all step kinds (trigger, wait, HTTP mock, condition, custom task) with failure injection | Implemented |
+| Run/step state machines guarding every status transition (`apps/worker/src/state.ts`) | Implemented |
+| Retry policy: bounded exponential backoff, 1s -> 2s capped at 30s (`apps/worker/src/backoff.ts`) | Implemented |
 | Health endpoints (`/health/live`, `/health/ready`) | Implemented |
 | MongoDB and Redis via Docker Compose (single-node replica set) | Implemented |
+| MongoDB data model and tenant-isolation design ([`docs/DATA_MODEL.md`](docs/DATA_MODEL.md)) | Designed |
 | Draft saving and immutable published versions | Planned (Week 2) |
 | Organization/tenant model with tenant-scoped queries | Planned (Weeks 1-2) |
 | Run creation, queue dispatch, persisted step state, execution timeline | Planned (Week 3) |
-| Retry with exponential backoff, compensation, idempotent step attempts | Planned (Week 3) |
+| Compensation execution and idempotent step-attempt persistence | Planned (Week 3) |
 | Run filters, cancellation, structured logs, worker-restart recovery | Planned (Week 4) |
 
 ## Technology stack
@@ -94,15 +103,18 @@ workflow-automation-engine/
 │   ├── api/                    # Express REST API
 │   │   └── src/                #   app.ts, server.ts, config.ts, workflows/routes.ts
 │   └── worker/                 # BullMQ worker and step-handler registry
-│       └── src/                #   main.ts, handlers.ts
+│       └── src/                #   main.ts, handlers.ts, state.ts, backoff.ts (+ tests)
 ├── packages/
 │   ├── shared/                 # Graph schemas, types, validation (@workflow/shared)
 │   └── config/                 # tsconfig base, environment loading (@workflow/config)
 ├── docs/
-│   └── TEAM_PLAN.md            # Team plan, roadmap, and collaboration workflow
+│   ├── TEAM_PLAN.md            # Team plan, roadmap, and collaboration workflow
+│   ├── ORCHESTRATION.md        # State machines, handlers, retry/backoff design
+│   └── DATA_MODEL.md           # MongoDB collections, indexes, tenant isolation
 ├── docker-compose.yml          # MongoDB (replica set), Redis
 ├── .env.example
 ├── CONTRIBUTING.md
+├── UPDATES.md                  # Running log of changes, newest first
 ├── package.json                # npm workspaces and scripts
 └── README.md
 ```
