@@ -5,6 +5,14 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-12 — Merged to `dev` + README "What we have done now"
+
+- PRs #1 (orchestration foundation) and #2 (tenant-scoped persistence)
+  merged into `dev`, so today's commits are visible on the integration
+  branch (they previously lived only on the feature branches).
+- README gained a dated **"What we have done now"** section summarising
+  the delivered work, verification results, and next steps.
+
 ## 2026-11-12 — Tenant-scoped persistence layer (Member 4)
 
 Branch: `feat/data-tenant-repository` (stacked on

@@ -15,6 +15,42 @@ exponential backoff, and reverse-order compensation when a step fails.
 > [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md),
 > [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md), and [`UPDATES.md`](UPDATES.md).
 
+## What we have done now (2026-11-12)
+
+Work from Members 3 (orchestration) and 4 (data & tenancy), delivered in
+PRs #1 and #2 and merged into `dev`:
+
+**Orchestration — `apps/worker`**
+- Run and step-attempt state machines (`state.ts`) using the agreed status
+  names; illegal transitions throw instead of corrupting run history.
+- Registered handlers for all five palette step kinds (`trigger`, `wait`,
+  `http_request`, `condition`, `custom_task`) — deterministic simulations
+  with deliberate-failure injection for the retry/compensation demo, and
+  `compensate()` stubs for saga undo.
+- Bounded exponential backoff (`backoff.ts`: 1s -> 2s, capped at 30s)
+  wired into the worker's retry logging.
+- Design notes in [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md).
+
+**Data & tenancy — `packages/data` (`@workflow/data`)**
+- Zod document schemas and types for organizations, memberships,
+  workflows, immutable versions, runs, step attempts, and audit events.
+- A tenant-scoped `WorkflowRepository`: every call takes `tenantId`,
+  cross-tenant access returns null/empty, publishing freezes an immutable
+  version, run creation is idempotent per idempotency key, and step
+  attempts are keyed by `runId + stepId + attempt`.
+- In-memory implementation (tests, Docker-free development) and a MongoDB
+  implementation with tenant-first and unique indexes
+  (`ensureIndexes`). Data model in [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md).
+
+**Verification:** `npm run build` passes for every workspace, `npm test`
+passes 35/35 (data 10, shared 5, API 4, worker 16), and `npm run check`
+(svelte-check) reports 0 errors. Full history of changes is in
+[`UPDATES.md`](UPDATES.md).
+
+**Still to do (next):** wire API routes and worker persistence to
+`@workflow/data`, tenant-context middleware, and live-Mongo integration
+tests under Docker Compose.
+
 ## Problem statement
 
 Business processes such as order fulfilment span several systems: reserve stock, charge a payment,
