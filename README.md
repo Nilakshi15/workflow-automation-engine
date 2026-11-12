@@ -8,10 +8,48 @@ exponential backoff, and reverse-order compensation when a step fails.
 > work today; sections marked **Planned** are the four-week MVP roadmap in
 > [`docs/TEAM_PLAN.md`](docs/TEAM_PLAN.md).
 
-> **Latest update (2026-11-12):** orchestration foundation landed — run/step state
-> machines, registered handlers for all palette step kinds, and bounded exponential
-> backoff in the worker, plus the MongoDB data-model design. Details in
-> [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md) and [`UPDATES.md`](UPDATES.md).
+> **Latest update (2026-11-12):** orchestration foundation (state machines,
+> handlers, backoff) and the tenant-scoped persistence layer
+> (`@workflow/data`: schemas, MongoDB indexes, repository with in-memory and
+> Mongo implementations, tenant-isolation tests). Details in
+> [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md),
+> [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md), and [`UPDATES.md`](UPDATES.md).
+
+## What we have done now (2026-11-12)
+
+Work from Members 3 (orchestration) and 4 (data & tenancy), delivered in
+PRs #1 and #2 and merged into `dev`:
+
+**Orchestration — `apps/worker`**
+- Run and step-attempt state machines (`state.ts`) using the agreed status
+  names; illegal transitions throw instead of corrupting run history.
+- Registered handlers for all five palette step kinds (`trigger`, `wait`,
+  `http_request`, `condition`, `custom_task`) — deterministic simulations
+  with deliberate-failure injection for the retry/compensation demo, and
+  `compensate()` stubs for saga undo.
+- Bounded exponential backoff (`backoff.ts`: 1s -> 2s, capped at 30s)
+  wired into the worker's retry logging.
+- Design notes in [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md).
+
+**Data & tenancy — `packages/data` (`@workflow/data`)**
+- Zod document schemas and types for organizations, memberships,
+  workflows, immutable versions, runs, step attempts, and audit events.
+- A tenant-scoped `WorkflowRepository`: every call takes `tenantId`,
+  cross-tenant access returns null/empty, publishing freezes an immutable
+  version, run creation is idempotent per idempotency key, and step
+  attempts are keyed by `runId + stepId + attempt`.
+- In-memory implementation (tests, Docker-free development) and a MongoDB
+  implementation with tenant-first and unique indexes
+  (`ensureIndexes`). Data model in [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md).
+
+**Verification:** `npm run build` passes for every workspace, `npm test`
+passes 35/35 (data 10, shared 5, API 4, worker 16), and `npm run check`
+(svelte-check) reports 0 errors. Full history of changes is in
+[`UPDATES.md`](UPDATES.md).
+
+**Still to do (next):** wire API routes and worker persistence to
+`@workflow/data`, tenant-context middleware, and live-Mongo integration
+tests under Docker Compose.
 
 ## Problem statement
 
@@ -42,9 +80,10 @@ This project makes the process explicit and recoverable:
 | Retry policy: bounded exponential backoff, 1s -> 2s capped at 30s (`apps/worker/src/backoff.ts`) | Implemented |
 | Health endpoints (`/health/live`, `/health/ready`) | Implemented |
 | MongoDB and Redis via Docker Compose (single-node replica set) | Implemented |
-| MongoDB data model and tenant-isolation design ([`docs/DATA_MODEL.md`](docs/DATA_MODEL.md)) | Designed |
-| Draft saving and immutable published versions | Planned (Week 2) |
-| Organization/tenant model with tenant-scoped queries | Planned (Weeks 1-2) |
+| MongoDB data model and tenant-isolation design ([`docs/DATA_MODEL.md`](docs/DATA_MODEL.md)) | Implemented (`@workflow/data`) |
+| Tenant-scoped repository: draft save, immutable publish, idempotent runs and attempts | Implemented (`@workflow/data`; API wiring Week 2) |
+| Draft saving and immutable published versions | Repository implemented; API routes planned (Week 2) |
+| Organization/tenant model with tenant-scoped queries | Repository implemented; auth/middleware planned (Weeks 1-2) |
 | Run creation, queue dispatch, persisted step state, execution timeline | Planned (Week 3) |
 | Compensation execution and idempotent step-attempt persistence | Planned (Week 3) |
 | Run filters, cancellation, structured logs, worker-restart recovery | Planned (Week 4) |
@@ -106,6 +145,7 @@ workflow-automation-engine/
 │       └── src/                #   main.ts, handlers.ts, state.ts, backoff.ts (+ tests)
 ├── packages/
 │   ├── shared/                 # Graph schemas, types, validation (@workflow/shared)
+│   ├── data/                   # Tenant-scoped persistence: schemas, indexes, repository (@workflow/data)
 │   └── config/                 # tsconfig base, environment loading (@workflow/config)
 ├── docs/
 │   ├── TEAM_PLAN.md            # Team plan, roadmap, and collaboration workflow

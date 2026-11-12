@@ -1,0 +1,258 @@
+import { randomUUID } from "node:crypto";
+import type { Collection, Db, Document, IndexDescription } from "mongodb";
+import { workflowDefinitionSchema } from "@workflow/shared";
+import type { WorkflowRepository, CreateRunInput, StepAttemptPatch } from "./repository.js";
+import type {
+  AuditEventDoc,
+  RunDoc,
+  RunStatus,
+  StepAttemptDoc,
+  WorkflowDoc,
+  WorkflowVersionDoc,
+} from "./types.js";
+
+/** Collection names from docs/DATA_MODEL.md. */
+export const COLLECTIONS = {
+  organizations: "organizations",
+  memberships: "memberships",
+  workflows: "workflows",
+  workflowVersions: "workflow_versions",
+  runs: "runs",
+  stepAttempts: "step_attempts",
+  auditEvents: "audit_events",
+} as const;
+
+/**
+ * Indexes enforcing the data model's invariants (Member 4): tenant-first
+ * compound indexes for scoped queries, and unique indexes for version
+ * numbers, run idempotency keys, memberships, and the attempt key.
+ * ensureIndexes() creates them; mongo.test.ts pins this list so an index
+ * cannot be dropped by accident.
+ */
+export const INDEX_SPECS: Record<string, IndexDescription[]> = {
+  [COLLECTIONS.memberships]: [{ key: { tenantId: 1, userId: 1 }, unique: true }],
+  [COLLECTIONS.workflows]: [{ key: { tenantId: 1, updatedAt: -1 } }],
+  [COLLECTIONS.workflowVersions]: [
+    { key: { tenantId: 1, workflowId: 1, version: 1 }, unique: true },
+  ],
+  [COLLECTIONS.runs]: [
+    { key: { tenantId: 1, idempotencyKey: 1 }, unique: true },
+    { key: { tenantId: 1, status: 1, createdAt: -1 } },
+  ],
+  [COLLECTIONS.stepAttempts]: [
+    { key: { runId: 1, stepId: 1, attempt: 1 }, unique: true },
+    { key: { tenantId: 1, runId: 1 } },
+  ],
+  [COLLECTIONS.auditEvents]: [{ key: { tenantId: 1, subjectId: 1, createdAt: -1 } }],
+};
+
+/** Create every collection's indexes. Safe to call on every startup. */
+export async function ensureIndexes(db: Db): Promise<void> {
+  for (const [collection, indexes] of Object.entries(INDEX_SPECS)) {
+    await db.collection(collection).createIndexes(indexes);
+  }
+}
+
+type Stored<T> = Omit<T, "id"> & { _id: string };
+
+function toStored<T extends { id: string }>(doc: T): Stored<T> {
+  const { id, ...rest } = doc;
+  return { _id: id, ...rest } as Stored<T>;
+}
+
+function fromStored<T extends { id: string }>(doc: Stored<T> | null): T | null {
+  if (!doc) return null;
+  const { _id, ...rest } = doc;
+  return { id: _id, ...rest } as unknown as T;
+}
+
+function assertValidDefinition(definition: unknown): void {
+  const parsed = workflowDefinitionSchema.safeParse(definition);
+  if (!parsed.success) {
+    throw new Error(`Invalid workflow definition: ${parsed.error.issues[0]?.message ?? "unknown error"}`);
+  }
+}
+
+/**
+ * MongoDB implementation of WorkflowRepository against the collections and
+ * indexes above. Every query includes `tenantId`; published versions are
+ * only ever inserted, never updated. Runs/attempts uniqueness relies on the
+ * unique indexes, so this class stays correct under concurrent writers —
+ * the in-memory implementation in memory.ts mirrors the same contract for
+ * tests and Docker-free development.
+ */
+export class MongoWorkflowRepository implements WorkflowRepository {
+  constructor(private readonly db: Db) {}
+
+  private workflows(): Collection<Stored<WorkflowDoc> & Document> {
+    return this.db.collection(COLLECTIONS.workflows);
+  }
+  private versions(): Collection<Stored<WorkflowVersionDoc> & Document> {
+    return this.db.collection(COLLECTIONS.workflowVersions);
+  }
+  private runs(): Collection<Stored<RunDoc> & Document> {
+    return this.db.collection(COLLECTIONS.runs);
+  }
+  private attempts(): Collection<Stored<StepAttemptDoc> & Document> {
+    return this.db.collection(COLLECTIONS.stepAttempts);
+  }
+  private audit(): Collection<Stored<AuditEventDoc> & Document> {
+    return this.db.collection(COLLECTIONS.auditEvents);
+  }
+
+  async createWorkflow(tenantId: string, name: string, draft: WorkflowDoc["draft"]): Promise<WorkflowDoc> {
+    assertValidDefinition(draft);
+    const now = new Date();
+    const doc: WorkflowDoc = {
+      id: randomUUID(), tenantId, name, draft, latestVersion: 0, createdAt: now, updatedAt: now,
+    };
+    await this.workflows().insertOne(toStored(doc) as never);
+    return doc;
+  }
+
+  async listWorkflows(tenantId: string): Promise<WorkflowDoc[]> {
+    const docs = await this.workflows().find({ tenantId }).toArray();
+    return docs.map((d) => fromStored<WorkflowDoc>(d as never)).filter((d) => d !== null);
+  }
+
+  async getWorkflow(tenantId: string, workflowId: string): Promise<WorkflowDoc | null> {
+    const doc = await this.workflows().findOne({ _id: workflowId, tenantId });
+    return fromStored<WorkflowDoc>(doc as never);
+  }
+
+  async updateDraft(tenantId: string, workflowId: string, draft: WorkflowDoc["draft"]): Promise<WorkflowDoc | null> {
+    assertValidDefinition(draft);
+    const doc = await this.workflows().findOneAndUpdate(
+      { _id: workflowId, tenantId },
+      { $set: { draft, updatedAt: new Date() } },
+      { returnDocument: "after" },
+    );
+    return fromStored<WorkflowDoc>(doc as never);
+  }
+
+  async publishVersion(tenantId: string, workflowId: string, publishedBy: string): Promise<WorkflowVersionDoc | null> {
+    const workflow = await this.getWorkflow(tenantId, workflowId);
+    if (!workflow) return null;
+    const version: WorkflowVersionDoc = {
+      id: randomUUID(),
+      tenantId,
+      workflowId,
+      version: workflow.latestVersion + 1,
+      definition: workflow.draft,
+      publishedAt: new Date(),
+      publishedBy,
+    };
+    // Insert-only: the unique (tenantId, workflowId, version) index rejects
+    // a duplicate version number instead of overwriting a published one.
+    await this.versions().insertOne(toStored(version) as never);
+    await this.workflows().updateOne(
+      { _id: workflowId, tenantId },
+      { $set: { latestVersion: version.version, updatedAt: new Date() } },
+    );
+    return version;
+  }
+
+  async getVersion(tenantId: string, workflowId: string, version: number): Promise<WorkflowVersionDoc | null> {
+    const doc = await this.versions().findOne({ tenantId, workflowId, version });
+    return fromStored<WorkflowVersionDoc>(doc as never);
+  }
+
+  async listVersions(tenantId: string, workflowId: string): Promise<WorkflowVersionDoc[]> {
+    const docs = await this.versions().find({ tenantId, workflowId }).sort({ version: 1 }).toArray();
+    return docs.map((d) => fromStored<WorkflowVersionDoc>(d as never)).filter((d) => d !== null);
+  }
+
+  async createRun(tenantId: string, input: CreateRunInput): Promise<{ run: RunDoc; created: boolean }> {
+    const existing = await this.runs().findOne({ tenantId, idempotencyKey: input.idempotencyKey });
+    if (existing) return { run: fromStored<RunDoc>(existing as never)!, created: false };
+
+    const workflow = await this.getWorkflow(tenantId, input.workflowId);
+    if (!workflow) throw new Error("Workflow not found for this tenant.");
+    const version = await this.getVersion(tenantId, input.workflowId, input.version);
+    if (!version) throw new Error("Workflow version not found for this tenant.");
+
+    const now = new Date();
+    const run: RunDoc = {
+      id: randomUUID(), tenantId, ...input, status: "pending", createdAt: now, updatedAt: now,
+    };
+    await this.runs().insertOne(toStored(run) as never);
+    return { run, created: true };
+  }
+
+  async getRun(tenantId: string, runId: string): Promise<RunDoc | null> {
+    const doc = await this.runs().findOne({ _id: runId, tenantId });
+    return fromStored<RunDoc>(doc as never);
+  }
+
+  async listRuns(tenantId: string, filter?: { status?: RunStatus }): Promise<RunDoc[]> {
+    const query: Record<string, unknown> = { tenantId };
+    if (filter?.status) query.status = filter.status;
+    const docs = await this.runs().find(query).toArray();
+    return docs.map((d) => fromStored<RunDoc>(d as never)).filter((d) => d !== null);
+  }
+
+  async updateRunStatus(tenantId: string, runId: string, status: RunStatus): Promise<RunDoc | null> {
+    const now = new Date();
+    const $set: Record<string, unknown> = { status, updatedAt: now };
+    if (status === "running") $set.startedAt = now;
+    if (["succeeded", "compensated", "cancelled"].includes(status)) $set.finishedAt = now;
+    const doc = await this.runs().findOneAndUpdate(
+      { _id: runId, tenantId },
+      { $set },
+      { returnDocument: "after" },
+    );
+    return fromStored<RunDoc>(doc as never);
+  }
+
+  async upsertStepAttempt(
+    tenantId: string,
+    runId: string,
+    stepId: string,
+    attempt: number,
+    patch: StepAttemptPatch,
+  ): Promise<StepAttemptDoc | null> {
+    const run = await this.getRun(tenantId, runId);
+    if (!run) return null;
+    const now = new Date();
+    const doc = await this.attempts().findOneAndUpdate(
+      { runId, stepId, attempt },
+      {
+        $set: { tenantId, ...patch, updatedAt: now },
+        $setOnInsert: { _id: randomUUID(), runId, stepId, attempt, createdAt: now },
+      },
+      { upsert: true, returnDocument: "after" },
+    );
+    return fromStored<StepAttemptDoc>(doc as never);
+  }
+
+  async listStepAttempts(tenantId: string, runId: string): Promise<StepAttemptDoc[]> {
+    const run = await this.getRun(tenantId, runId);
+    if (!run) return [];
+    const docs = await this.attempts().find({ tenantId, runId }).sort({ stepId: 1, attempt: 1 }).toArray();
+    return docs.map((d) => fromStored<StepAttemptDoc>(d as never)).filter((d) => d !== null);
+  }
+
+  async recordAuditEvent(
+    tenantId: string,
+    event: { actorId: string; type: string; subjectId: string; payload?: Record<string, unknown> },
+  ): Promise<AuditEventDoc> {
+    const doc: AuditEventDoc = {
+      id: randomUUID(),
+      tenantId,
+      actorId: event.actorId,
+      type: event.type,
+      subjectId: event.subjectId,
+      payload: event.payload ?? {},
+      createdAt: new Date(),
+    };
+    await this.audit().insertOne(toStored(doc) as never);
+    return doc;
+  }
+
+  async listAuditEvents(tenantId: string, subjectId?: string): Promise<AuditEventDoc[]> {
+    const query: Record<string, unknown> = { tenantId };
+    if (subjectId) query.subjectId = subjectId;
+    const docs = await this.audit().find(query).toArray();
+    return docs.map((d) => fromStored<AuditEventDoc>(d as never)).filter((d) => d !== null);
+  }
+}

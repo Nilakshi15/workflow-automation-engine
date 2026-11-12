@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { WorkflowDefinition } from "@workflow/shared";
+import { InMemoryWorkflowRepository } from "./memory.js";
+
+const TENANT_A = "tenant-a";
+const TENANT_B = "tenant-b";
+
+const definition = (name = "Order fulfillment"): WorkflowDefinition => ({
+  name,
+  nodes: [
+    { id: "trigger", type: "trigger", config: {} },
+    { id: "charge", type: "custom_task", config: {} },
+  ],
+  edges: [{ id: "e1", from: "trigger", to: "charge" }],
+});
+
+async function workflowWithVersion(repo: InMemoryWorkflowRepository, tenantId: string) {
+  const workflow = await repo.createWorkflow(tenantId, "Orders", definition());
+  const version = await repo.publishVersion(tenantId, workflow.id, "user-1");
+  assert.ok(version);
+  return { workflow, version };
+}
+
+test("tenant isolation: tenant B cannot read, update, publish, or run tenant A's workflow", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const { workflow } = await workflowWithVersion(repo, TENANT_A);
+
+  assert.equal(await repo.getWorkflow(TENANT_B, workflow.id), null);
+  assert.deepEqual(await repo.listWorkflows(TENANT_B), []);
+  assert.equal(await repo.updateDraft(TENANT_B, workflow.id, definition("Hijacked")), null);
+  assert.equal(await repo.publishVersion(TENANT_B, workflow.id, "attacker"), null);
+  assert.equal(await repo.getVersion(TENANT_B, workflow.id, 1), null);
+  await assert.rejects(
+    () => repo.createRun(TENANT_B, { workflowId: workflow.id, version: 1, idempotencyKey: "k-x" }),
+    /not found/,
+  );
+
+  // Tenant A's data is untouched by all of the above.
+  const mine = await repo.getWorkflow(TENANT_A, workflow.id);
+  assert.equal(mine?.name, "Orders");
+  assert.equal(mine?.latestVersion, 1);
+});
+
+test("published versions are immutable and version numbers increment uniquely", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const workflow = await repo.createWorkflow(TENANT_A, "Orders", definition("v1 draft"));
+
+  const v1 = await repo.publishVersion(TENANT_A, workflow.id, "user-1");
+  assert.equal(v1?.version, 1);
+
+  // Editing the draft after publishing must not change the frozen version.
+  await repo.updateDraft(TENANT_A, workflow.id, definition("v2 draft"));
+  const frozen = await repo.getVersion(TENANT_A, workflow.id, 1);
+  assert.equal(frozen?.definition.name, "v1 draft");
+
+  const v2 = await repo.publishVersion(TENANT_A, workflow.id, "user-1");
+  assert.equal(v2?.version, 2);
+  assert.equal(v2?.definition.name, "v2 draft");
+  assert.deepEqual((await repo.listVersions(TENANT_A, workflow.id)).map((v) => v.version), [1, 2]);
+});
+
+test("returned documents are copies: mutating one cannot corrupt a stored version", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const { version } = await workflowWithVersion(repo, TENANT_A);
+  version.definition.name = "mutated outside";
+  const stored = await repo.getVersion(TENANT_A, version.workflowId, 1);
+  assert.equal(stored?.definition.name, "Order fulfillment");
+});
+
+test("run creation is idempotent per tenant + idempotency key", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const { workflow } = await workflowWithVersion(repo, TENANT_A);
+  const input = { workflowId: workflow.id, version: 1, idempotencyKey: "checkout-123" };
+
+  const first = await repo.createRun(TENANT_A, input);
+  const second = await repo.createRun(TENANT_A, input);
+  assert.equal(first.created, true);
+  assert.equal(second.created, false);
+  assert.equal(second.run.id, first.run.id);
+  assert.equal((await repo.listRuns(TENANT_A)).length, 1);
+
+  // The same key under another tenant is a different run namespace.
+  const { workflow: other } = await workflowWithVersion(repo, TENANT_B);
+  const otherRun = await repo.createRun(TENANT_B, { ...input, workflowId: other.id });
+  assert.notEqual(otherRun.run.id, first.run.id);
+});
+
+test("duplicate step deliveries update one attempt (runId + stepId + attempt)", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const { workflow } = await workflowWithVersion(repo, TENANT_A);
+  const { run } = await repo.createRun(TENANT_A, {
+    workflowId: workflow.id, version: 1, idempotencyKey: "k-1",
+  });
+
+  await repo.upsertStepAttempt(TENANT_A, run.id, "charge", 1, { status: "running" });
+  const updated = await repo.upsertStepAttempt(TENANT_A, run.id, "charge", 1, {
+    status: "succeeded", output: { receipt: "r-1" },
+  });
+  const attempts = await repo.listStepAttempts(TENANT_A, run.id);
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].id, updated?.id);
+  assert.equal(attempts[0].status, "succeeded");
+
+  // A retry is a new attempt number, and tenant B sees nothing of this run.
+  await repo.upsertStepAttempt(TENANT_A, run.id, "charge", 2, { status: "running" });
+  assert.equal((await repo.listStepAttempts(TENANT_A, run.id)).length, 2);
+  assert.deepEqual(await repo.listStepAttempts(TENANT_B, run.id), []);
+  assert.equal(await repo.upsertStepAttempt(TENANT_B, run.id, "charge", 1, { status: "running" }), null);
+});
+
+test("run status updates and audit events stay tenant-scoped", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const { workflow } = await workflowWithVersion(repo, TENANT_A);
+  const { run } = await repo.createRun(TENANT_A, {
+    workflowId: workflow.id, version: 1, idempotencyKey: "k-2",
+  });
+
+  assert.equal(await repo.updateRunStatus(TENANT_B, run.id, "running"), null);
+  const running = await repo.updateRunStatus(TENANT_A, run.id, "running");
+  assert.equal(running?.status, "running");
+  assert.ok(running?.startedAt);
+
+  await repo.recordAuditEvent(TENANT_A, {
+    actorId: "user-1", type: "run.started", subjectId: run.id, payload: { version: 1 },
+  });
+  assert.equal((await repo.listAuditEvents(TENANT_A, run.id)).length, 1);
+  assert.deepEqual(await repo.listAuditEvents(TENANT_B, run.id), []);
+});
+
+test("invalid definitions are rejected on write", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  await assert.rejects(
+    () => repo.createWorkflow(TENANT_A, "Bad", { name: "", nodes: [], edges: [] }),
+    /Invalid workflow definition/,
+  );
+});
