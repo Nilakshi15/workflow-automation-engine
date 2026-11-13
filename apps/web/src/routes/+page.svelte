@@ -1,20 +1,417 @@
 <script lang="ts">
-  import CanvasPanel from "$lib/components/CanvasPanel.svelte";
-  import PageHeading from "$lib/components/PageHeading.svelte";
-  import StepPalette from "$lib/components/StepPalette.svelte";
+  import { goto } from "$app/navigation";
+  import {
+    createWorkflow,
+    listRuns,
+    listWorkflows,
+    startWorkflowRun,
+    type RunSummary,
+    type WorkflowSummary,
+  } from "$lib/api";
+  import { sampleNodes, sampleEdges } from "$lib/sample";
   import Toast from "$lib/components/Toast.svelte";
-  import { WorkflowEditor } from "$lib/editor.svelte";
+  import { onMount } from "svelte";
 
-  const editor = new WorkflowEditor();
+  let workflows = $state<WorkflowSummary[]>([]);
+  let runs = $state<RunSummary[]>([]);
+  let loading = $state(true);
+  let errorMessage = $state<string | null>(null);
+  let toastMessage = $state<string | null>(null);
+  let toastType = $state<"success" | "error" | "info">("info");
+
+  // Create workflow modal
+  let showCreateModal = $state(false);
+  let newWorkflowName = $state("");
+  let selectedTemplate = $state<"empty" | "order_saga" | "condition_branch">("empty");
+  let creating = $state(false);
+
+  async function loadData() {
+    loading = true;
+    errorMessage = null;
+    try {
+      const [wfList, runRes] = await Promise.all([
+        listWorkflows().catch((err) => {
+          console.warn("Could not load workflows:", err);
+          return [] as WorkflowSummary[];
+        }),
+        listRuns({ limit: 10 }).catch((err) => {
+          console.warn("Could not load runs:", err);
+          return { runs: [] as RunSummary[], nextCursor: null };
+        }),
+      ]);
+      workflows = wfList;
+      runs = runRes.runs;
+    } catch (err) {
+      errorMessage = err instanceof Error ? err.message : "Failed to load dashboard data.";
+    } finally {
+      loading = false;
+    }
+  }
+
+  onMount(() => {
+    loadData();
+  });
+
+  const publishedCount = $derived(workflows.filter((w) => w.status === "published").length);
+  const draftCount = $derived(workflows.filter((w) => w.status === "draft").length);
+  const successRuns = $derived(runs.filter((r) => r.status === "succeeded").length);
+  const successRate = $derived(
+    runs.length > 0 ? Math.round((successRuns / runs.length) * 100) : 100,
+  );
+
+  async function handleCreateWorkflow() {
+    if (!newWorkflowName.trim()) return;
+    creating = true;
+    try {
+      let initialNodes: any[] = [];
+      let initialEdges: any[] = [];
+
+      if (selectedTemplate === "order_saga") {
+        initialNodes = sampleNodes.map((n) => ({
+          id: n.id,
+          type: n.data.kind,
+          label: n.data.label,
+          position: n.position,
+          config: n.data.config ?? {},
+        }));
+        initialEdges = sampleEdges.map((e) => ({
+          id: e.id,
+          from: e.source,
+          to: e.target,
+        }));
+      } else if (selectedTemplate === "condition_branch") {
+        initialNodes = [
+          { id: "trigger", type: "trigger", label: "Webhook Event", position: { x: 80, y: 150 }, config: {} },
+          { id: "check_fraud", type: "condition", label: "Check Risk Score", position: { x: 340, y: 150 }, config: { result: true } },
+          { id: "approve", type: "custom_task", label: "Approve Order", position: { x: 600, y: 80 }, config: { taskName: "approve_order" } },
+          { id: "review", type: "custom_task", label: "Manual Review", position: { x: 600, y: 220 }, config: { taskName: "manual_review" } },
+        ];
+        initialEdges = [
+          { id: "e-trig-cond", from: "trigger", to: "check_fraud" },
+          { id: "e-cond-appr", from: "check_fraud", to: "approve", branch: "true" },
+          { id: "e-cond-rev", from: "check_fraud", to: "review", branch: "false" },
+        ];
+      }
+
+      const created = await createWorkflow({
+        name: newWorkflowName.trim(),
+        nodes: initialNodes,
+        edges: initialEdges,
+      });
+
+      showCreateModal = false;
+      newWorkflowName = "";
+      goto(`/workflows/${created.id}`);
+    } catch (err) {
+      toastMessage = err instanceof Error ? err.message : "Failed to create workflow.";
+      toastType = "error";
+    } finally {
+      creating = false;
+    }
+  }
+
+  async function handleQuickRun(workflowId: string, event: MouseEvent) {
+    event.stopPropagation();
+    try {
+      const run = await startWorkflowRun(workflowId);
+      goto(`/runs/${run.id}`);
+    } catch (err) {
+      toastMessage = err instanceof Error ? err.message : "Failed to trigger run.";
+      toastType = "error";
+    }
+  }
+
+  function formatDate(isoStr: string | null): string {
+    if (!isoStr) return "-";
+    try {
+      const d = new Date(isoStr);
+      return d.toLocaleDateString(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    } catch {
+      return isoStr;
+    }
+  }
 </script>
 
-<PageHeading name={editor.name} busy={editor.busy} onvalidate={() => editor.validate()} />
+<div style="padding: 28px; max-width: 1300px; margin: 0 auto; width: 100%;">
+  <!-- Dashboard Top Banner -->
+  <div style="display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 24px;">
+    <div>
+      <h1 style="font-size: 22px; font-weight: 700; color: var(--text-primary); margin: 0 0 6px;">
+        Workflow Engine Dashboard
+      </h1>
+      <p style="font-size: 13px; color: var(--text-secondary); margin: 0;">
+        Orchestration health, workflow definitions, and real-time execution statistics.
+      </p>
+    </div>
 
-<section class="editor-layout">
-  <StepPalette onadd={(step) => editor.addStep(step)} />
-  <CanvasPanel {editor} />
-</section>
+    <div style="display: flex; gap: 10px;">
+      <button class="btn btn-secondary btn-sm" onclick={loadData} disabled={loading}>
+        <span>🔄</span>
+        <span>Refresh</span>
+      </button>
+      <button class="btn btn-primary btn-sm" onclick={() => (showCreateModal = true)}>
+        <span>+</span>
+        <span>Create Workflow</span>
+      </button>
+    </div>
+  </div>
 
-{#if editor.validation}
-  <Toast validation={editor.validation} ondismiss={() => editor.clearValidation()} />
+  {#if errorMessage}
+    <div style="padding: 12px 16px; background: #fff0eb; border: 1px solid #ffd4c7; border-radius: 8px; margin-bottom: 20px; color: #b03814; font-size: 12px; display: flex; align-items: center; justify-content: space-between;">
+      <span>⚠️ {errorMessage} (Ensure API server is running on localhost:4000)</span>
+      <button class="btn btn-secondary btn-sm" onclick={loadData}>Retry</button>
+    </div>
+  {/if}
+
+  <!-- Metrics Grid -->
+  <div class="metric-grid">
+    <div class="metric-card">
+      <span class="metric-label">Total Workflows</span>
+      <span class="metric-value">{workflows.length}</span>
+      <span class="metric-desc">Registered across tenant</span>
+    </div>
+
+    <div class="metric-card">
+      <span class="metric-label">Published Versions</span>
+      <span class="metric-value" style="color: var(--accent-sage);">{publishedCount}</span>
+      <span class="metric-desc">Immutable runnable graphs</span>
+    </div>
+
+    <div class="metric-card">
+      <span class="metric-label">Active Drafts</span>
+      <span class="metric-value" style="color: var(--accent-primary);">{draftCount}</span>
+      <span class="metric-desc">In-progress definitions</span>
+    </div>
+
+    <div class="metric-card">
+      <span class="metric-label">Success Rate</span>
+      <span class="metric-value">{successRate}%</span>
+      <span class="metric-desc">{runs.length} recent runs</span>
+    </div>
+  </div>
+
+  <!-- Content Sections: Workflows & Recent Runs -->
+  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 10px;">
+    <!-- Workflows Summary Card -->
+    <div>
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+        <h2 style="font-size: 15px; font-weight: 700; color: var(--text-primary); margin: 0;">
+          Workflows
+        </h2>
+        <a href="/workflows" style="font-size: 12px; color: var(--accent-primary); font-weight: 600; text-decoration: none;">
+          View all →
+        </a>
+      </div>
+
+      <div class="data-table-wrap">
+        {#if loading && workflows.length === 0}
+          <div style="padding: 30px; text-align: center; color: var(--text-muted); font-size: 12px;">
+            Loading workflows...
+          </div>
+        {:else if workflows.length === 0}
+          <div class="empty-state">
+            <div class="empty-icon">🔀</div>
+            <h3 class="empty-title">No workflows defined yet</h3>
+            <p class="empty-desc">Create your first DAG workflow or start with a sample template.</p>
+            <button class="btn btn-primary btn-sm" onclick={() => (showCreateModal = true)}>
+              + Create Workflow
+            </button>
+          </div>
+        {:else}
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Workflow Name</th>
+                <th>Status</th>
+                <th>Version</th>
+                <th style="text-align: right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each workflows.slice(0, 5) as wf}
+                <tr style="cursor: pointer;" onclick={() => goto(`/workflows/${wf.id}`)}>
+                  <td>
+                    <strong>{wf.name}</strong>
+                    <div style="font-size: 10px; color: var(--text-muted);">ID: {wf.id}</div>
+                  </td>
+                  <td>
+                    {#if wf.status === "published"}
+                      <span class="badge badge-published">Published</span>
+                    {:else}
+                      <span class="badge badge-draft">Draft</span>
+                    {/if}
+                  </td>
+                  <td>
+                    {wf.latestVersion ? `v${wf.latestVersion}` : "-"}
+                  </td>
+                  <td style="text-align: right;">
+                    <div style="display: inline-flex; gap: 6px;">
+                      <a href="/workflows/{wf.id}" class="btn btn-secondary btn-sm" onclick={(e) => e.stopPropagation()}>
+                        Edit
+                      </a>
+                      {#if wf.latestVersion}
+                        <button
+                          class="btn btn-primary btn-sm"
+                          onclick={(e) => handleQuickRun(wf.id, e)}
+                          title="Execute published version"
+                        >
+                          ▶ Run
+                        </button>
+                      {/if}
+                    </div>
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {/if}
+      </div>
+    </div>
+
+    <!-- Recent Executions Card -->
+    <div>
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+        <h2 style="font-size: 15px; font-weight: 700; color: var(--text-primary); margin: 0;">
+          Recent Executions
+        </h2>
+        <a href="/runs" style="font-size: 12px; color: var(--accent-primary); font-weight: 600; text-decoration: none;">
+          View all runs →
+        </a>
+      </div>
+
+      <div class="data-table-wrap">
+        {#if loading && runs.length === 0}
+          <div style="padding: 30px; text-align: center; color: var(--text-muted); font-size: 12px;">
+            Loading executions...
+          </div>
+        {:else if runs.length === 0}
+          <div class="empty-state">
+            <div class="empty-icon">⏱</div>
+            <h3 class="empty-title">No executions recorded</h3>
+            <p class="empty-desc">Publish a workflow and trigger a run to see execution results and saga rollbacks.</p>
+          </div>
+        {:else}
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Run ID</th>
+                <th>Status</th>
+                <th>Version</th>
+                <th>Created</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each runs.slice(0, 5) as run}
+                <tr style="cursor: pointer;" onclick={() => goto(`/runs/${run.id}`)}>
+                  <td>
+                    <strong><code>{run.id.slice(0, 8)}...</code></strong>
+                    <div style="font-size: 10px; color: var(--text-muted);">{run.workflowId}</div>
+                  </td>
+                  <td>
+                    <span class="badge badge-{run.status}">
+                      {run.status}
+                    </span>
+                  </td>
+                  <td>v{run.versionNumber}</td>
+                  <td style="font-size: 11px; color: var(--text-muted);">
+                    {formatDate(run.createdAt)}
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {/if}
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Create Workflow Modal -->
+{#if showCreateModal}
+  <div
+    class="modal-backdrop"
+    role="dialog"
+    aria-modal="true"
+    tabindex="-1"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) showCreateModal = false;
+    }}
+    onkeydown={(e) => {
+      if (e.key === "Escape") showCreateModal = false;
+    }}
+  >
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 style="margin: 0; font-size: 15px; font-weight: 700; color: var(--text-primary);">
+          Create New Workflow
+        </h3>
+        <button class="btn-icon" onclick={() => (showCreateModal = false)}>✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="form-group">
+          <label class="form-label" for="wf-name">Workflow Name</label>
+          <input
+            id="wf-name"
+            class="form-input"
+            bind:value={newWorkflowName}
+            placeholder="e.g. Order Processing & Fulfillment"
+          />
+        </div>
+
+        <div class="form-group" style="margin-top: 14px;">
+          <span class="form-label">Starter Template</span>
+          <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 6px;">
+            <label style="display: flex; align-items: flex-start; gap: 8px; padding: 10px; border: 1px solid var(--border-color); border-radius: 6px; cursor: pointer; background: {selectedTemplate === 'empty' ? 'var(--accent-subtle)' : 'var(--bg-surface)'}; border-color: {selectedTemplate === 'empty' ? 'var(--accent-primary)' : 'var(--border-color)'};">
+              <input type="radio" bind:group={selectedTemplate} value="empty" />
+              <div>
+                <strong style="font-size: 12px; color: var(--text-primary); display: block;">Blank Canvas</strong>
+                <span style="font-size: 10px; color: var(--text-muted);">Empty workflow ready to design from scratch</span>
+              </div>
+            </label>
+
+            <label style="display: flex; align-items: flex-start; gap: 8px; padding: 10px; border: 1px solid var(--border-color); border-radius: 6px; cursor: pointer; background: {selectedTemplate === 'order_saga' ? 'var(--accent-subtle)' : 'var(--bg-surface)'}; border-color: {selectedTemplate === 'order_saga' ? 'var(--accent-primary)' : 'var(--border-color)'};">
+              <input type="radio" bind:group={selectedTemplate} value="order_saga" />
+              <div>
+                <strong style="font-size: 12px; color: var(--text-primary); display: block;">Order Fulfillment Saga (Demo)</strong>
+                <span style="font-size: 10px; color: var(--text-muted);">Trigger → Reserve Inventory → Charge Payment → Ship (with failure & rollback simulation)</span>
+              </div>
+            </label>
+
+            <label style="display: flex; align-items: flex-start; gap: 8px; padding: 10px; border: 1px solid var(--border-color); border-radius: 6px; cursor: pointer; background: {selectedTemplate === 'condition_branch' ? 'var(--accent-subtle)' : 'var(--bg-surface)'}; border-color: {selectedTemplate === 'condition_branch' ? 'var(--accent-primary)' : 'var(--border-color)'};">
+              <input type="radio" bind:group={selectedTemplate} value="condition_branch" />
+              <div>
+                <strong style="font-size: 12px; color: var(--text-primary); display: block;">Branching & Risk Assessment</strong>
+                <span style="font-size: 10px; color: var(--text-muted);">Trigger → Condition Check → True/False branch routing</span>
+              </div>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn btn-secondary btn-sm" onclick={() => (showCreateModal = false)}>Cancel</button>
+        <button
+          class="btn btn-primary btn-sm"
+          onclick={handleCreateWorkflow}
+          disabled={!newWorkflowName.trim() || creating}
+        >
+          {creating ? "Creating..." : "Create & Open Studio"}
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if toastMessage}
+  <Toast
+    message={toastMessage}
+    type={toastType}
+    ondismiss={() => (toastMessage = null)}
+  />
 {/if}

@@ -1,16 +1,77 @@
-
 import type {
   DefinitionIssue,
+  RunStatus,
+  StepKind,
+  StepStatus,
   ValidateWorkflowResponse,
   WorkflowDefinition,
+  WorkflowDraft,
+  WorkflowStatus,
 } from "@workflow/shared";
 
 export type ValidationResult =
   | { valid: true; nodeCount: number }
   | {
       valid: false;
-      issues: Array<Pick<DefinitionIssue, "message"> & { code: string }>;
+      issues: Array<DefinitionIssue>;
     };
+
+export interface WorkflowSummary {
+  id: string;
+  name: string;
+  status: WorkflowStatus;
+  latestVersion: number | null;
+  updatedAt: string;
+  createdAt: string;
+}
+
+export interface WorkflowDetail extends WorkflowSummary {
+  nodes: WorkflowDraft["nodes"];
+  edges: WorkflowDraft["edges"];
+}
+
+export interface PublishResult {
+  workflow: WorkflowDetail;
+  version: {
+    id: string;
+    workflowId: string;
+    versionNumber: number;
+    createdAt: string;
+  };
+}
+
+export interface RunSummary {
+  id: string;
+  workflowId: string;
+  versionNumber: number;
+  status: RunStatus;
+  cancelRequested: boolean;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface StepAttempt {
+  attempt: number;
+  kind: "execute" | "compensate";
+  status: "running" | "succeeded" | "failed";
+  startedAt: string | null;
+  finishedAt: string | null;
+  error: { message?: string } | null;
+}
+
+export interface StepExecutionDetail {
+  nodeId: string;
+  label: string;
+  kind: StepKind;
+  status: StepStatus;
+  attempts: StepAttempt[];
+}
+
+export interface RunDetail extends RunSummary {
+  error: { message?: string } | null;
+  steps: StepExecutionDetail[];
+}
 
 export class ApiError extends Error {
   constructor(
@@ -20,6 +81,7 @@ export class ApiError extends Error {
     public errors: Array<{
       code?: string;
       message: string;
+      path?: string;
       nodeId?: string;
       edgeId?: string;
     }> = [],
@@ -29,9 +91,27 @@ export class ApiError extends Error {
   }
 }
 
+/** Storage key for tenant preference */
+const TENANT_STORAGE_KEY = "workflow_tenant_id";
+export const DEFAULT_TENANT_ID = "tenant-a";
+
+export function getActiveTenantId(): string {
+  if (typeof window !== "undefined") {
+    const saved = localStorage.getItem(TENANT_STORAGE_KEY);
+    if (saved && saved.trim()) return saved.trim();
+  }
+  return DEFAULT_TENANT_ID;
+}
+
+export function setActiveTenantId(tenantId: string): void {
+  if (typeof window !== "undefined") {
+    localStorage.setItem(TENANT_STORAGE_KEY, tenantId.trim() || DEFAULT_TENANT_ID);
+  }
+}
+
 /**
  * Common API client for frontend requests.
- * tenantId must be supplied for tenant-scoped endpoints.
+ * Uses relative `/api/...` routed through SvelteKit forwarder.
  */
 export async function apiRequest<T>(
   path: string,
@@ -40,8 +120,9 @@ export async function apiRequest<T>(
 ): Promise<T> {
   const headers = new Headers(options.headers);
 
-  if (tenantId) {
-    headers.set("X-Tenant-Id", tenantId);
+  const effectiveTenant = tenantId ?? getActiveTenantId();
+  if (effectiveTenant) {
+    headers.set("X-Tenant-Id", effectiveTenant);
   }
 
   if (options.body && !headers.has("Content-Type")) {
@@ -77,7 +158,7 @@ export async function apiRequest<T>(
   return body as T;
 }
 
-/** Calls POST /api/workflows/validate. */
+/** Calls POST /api/workflows/validate */
 export async function validateWorkflow(
   definition: WorkflowDefinition,
 ): Promise<ValidationResult> {
@@ -96,10 +177,7 @@ export async function validateWorkflow(
 
     return {
       valid: false,
-      issues: body.issues.map((issue) => ({
-        code: issue.code,
-        message: issue.message,
-      })),
+      issues: body.issues,
     };
   } catch (error) {
     if (error instanceof ApiError) {
@@ -107,15 +185,17 @@ export async function validateWorkflow(
         return {
           valid: false,
           issues: error.errors.map((issue) => ({
-            code: issue.code ?? error.code,
+            code: (issue.code as DefinitionIssue["code"]) ?? "invalid_workflow_graph",
             message: issue.message,
+            nodeId: issue.nodeId,
+            edgeId: issue.edgeId,
           })),
         };
       }
 
       return {
         valid: false,
-        issues: [{ code: error.code, message: error.message }],
+        issues: [{ code: "cycle", message: error.message }],
       };
     }
 
@@ -123,10 +203,128 @@ export async function validateWorkflow(
       valid: false,
       issues: [
         {
-          code: "api_unavailable",
+          code: "cycle",
           message: "API is unavailable. Start the API server and try again.",
         },
       ],
     };
   }
+}
+
+/** List all workflows for current tenant */
+export async function listWorkflows(tenantId?: string): Promise<WorkflowSummary[]> {
+  const res = await apiRequest<{ workflows: WorkflowSummary[] }>("/api/workflows", {}, tenantId);
+  return res.workflows;
+}
+
+/** Get a single workflow by ID */
+export async function getWorkflow(id: string, tenantId?: string): Promise<WorkflowDetail> {
+  const res = await apiRequest<{ workflow: WorkflowDetail }>(`/api/workflows/${encodeURIComponent(id)}`, {}, tenantId);
+  return res.workflow;
+}
+
+/** Create a new workflow draft */
+export async function createWorkflow(
+  draft: WorkflowDraft,
+  tenantId?: string,
+): Promise<WorkflowDetail> {
+  const res = await apiRequest<{ workflow: WorkflowDetail }>(
+    "/api/workflows",
+    {
+      method: "POST",
+      body: JSON.stringify(draft),
+    },
+    tenantId,
+  );
+  return res.workflow;
+}
+
+/** Update an existing workflow draft */
+export async function updateWorkflow(
+  id: string,
+  draft: WorkflowDraft,
+  tenantId?: string,
+): Promise<WorkflowDetail> {
+  const res = await apiRequest<{ workflow: WorkflowDetail }>(
+    `/api/workflows/${encodeURIComponent(id)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(draft),
+    },
+    tenantId,
+  );
+  return res.workflow;
+}
+
+/** Publish an immutable version of a workflow */
+export async function publishWorkflow(
+  id: string,
+  tenantId?: string,
+): Promise<PublishResult> {
+  return await apiRequest<PublishResult>(
+    `/api/workflows/${encodeURIComponent(id)}/publish`,
+    {
+      method: "POST",
+    },
+    tenantId,
+  );
+}
+
+/** Start a workflow execution */
+export async function startWorkflowRun(
+  workflowId: string,
+  options: { versionNumber?: number; idempotencyKey?: string } = {},
+  tenantId?: string,
+): Promise<RunSummary> {
+  const idempotencyKey = options.idempotencyKey ?? crypto.randomUUID();
+  const headers = new Headers({
+    "Idempotency-Key": idempotencyKey,
+  });
+
+  const body = options.versionNumber ? JSON.stringify({ versionNumber: options.versionNumber }) : undefined;
+
+  const res = await apiRequest<{ run: RunSummary }>(
+    `/api/workflows/${encodeURIComponent(workflowId)}/runs`,
+    {
+      method: "POST",
+      headers,
+      body,
+    },
+    tenantId,
+  );
+  return res.run;
+}
+
+/** List execution runs */
+export async function listRuns(
+  params: { workflowId?: string; status?: string; limit?: number; cursor?: string } = {},
+  tenantId?: string,
+): Promise<{ runs: RunSummary[]; nextCursor: string | null }> {
+  const query = new URLSearchParams();
+  if (params.workflowId) query.set("workflowId", params.workflowId);
+  if (params.status) query.set("status", params.status);
+  if (params.limit) query.set("limit", String(params.limit));
+  if (params.cursor) query.set("cursor", params.cursor);
+
+  const qs = query.toString();
+  const path = qs ? `/api/runs?${qs}` : "/api/runs";
+  return await apiRequest<{ runs: RunSummary[]; nextCursor: string | null }>(path, {}, tenantId);
+}
+
+/** Get run details and timeline */
+export async function getRun(id: string, tenantId?: string): Promise<RunDetail> {
+  const res = await apiRequest<{ run: RunDetail }>(`/api/runs/${encodeURIComponent(id)}`, {}, tenantId);
+  return res.run;
+}
+
+/** Request cancellation of a run */
+export async function cancelRun(id: string, tenantId?: string): Promise<RunSummary> {
+  const res = await apiRequest<{ run: RunSummary }>(
+    `/api/runs/${encodeURIComponent(id)}/cancel`,
+    {
+      method: "POST",
+    },
+    tenantId,
+  );
+  return res.run;
 }
