@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { workflowDefinitionSchema } from "@workflow/shared";
+import { workflowDefinitionSchema, workflowDraftSchema } from "@workflow/shared";
 import type { WorkflowRepository, CreateRunInput, StepAttemptPatch } from "./repository.js";
 import type {
   AuditEventDoc,
   RunDoc,
   RunStatus,
   StepAttemptDoc,
+  StepStateDoc,
+  StepStatus,
   WorkflowDoc,
   WorkflowVersionDoc,
 } from "./types.js";
@@ -17,6 +19,14 @@ function assertValidDefinition(definition: unknown): void {
   const parsed = workflowDefinitionSchema.safeParse(definition);
   if (!parsed.success) {
     throw new Error(`Invalid workflow definition: ${parsed.error.issues[0]?.message ?? "unknown error"}`);
+  }
+}
+
+/** Drafts may be incomplete (D3): zero nodes allowed, schema only. */
+function assertValidDraft(definition: unknown): void {
+  const parsed = workflowDraftSchema.safeParse(definition);
+  if (!parsed.success) {
+    throw new Error(`Invalid workflow draft: ${parsed.error.issues[0]?.message ?? "unknown error"}`);
   }
 }
 
@@ -34,6 +44,7 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
   private runs = new Map<string, RunDoc>();
   private attempts = new Map<string, StepAttemptDoc>();
   private auditEvents = new Map<string, AuditEventDoc>();
+  private stepStates = new Map<string, StepStateDoc>();
 
   /** Storage key that always includes the tenant (attempts key on the run instead). */
   private key(tenantId: string, id: string): string {
@@ -41,7 +52,7 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
   }
 
   async createWorkflow(tenantId: string, name: string, draft: WorkflowDoc["draft"]): Promise<WorkflowDoc> {
-    assertValidDefinition(draft);
+    assertValidDraft(draft);
     const now = new Date();
     const doc: WorkflowDoc = {
       id: randomUUID(),
@@ -66,7 +77,7 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
   }
 
   async updateDraft(tenantId: string, workflowId: string, draft: WorkflowDoc["draft"]): Promise<WorkflowDoc | null> {
-    assertValidDefinition(draft);
+    assertValidDraft(draft);
     const doc = this.workflows.get(this.key(tenantId, workflowId));
     if (!doc) return null;
     doc.draft = clone(draft);
@@ -77,6 +88,8 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
   async publishVersion(tenantId: string, workflowId: string, publishedBy: string): Promise<WorkflowVersionDoc | null> {
     const doc = this.workflows.get(this.key(tenantId, workflowId));
     if (!doc) return null;
+    // Publishing requires a complete, schema-valid definition (D3).
+    assertValidDefinition(doc.draft);
     const version: WorkflowVersionDoc = {
       id: randomUUID(),
       tenantId,
@@ -126,6 +139,8 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
       version: input.version,
       status: "pending",
       idempotencyKey: input.idempotencyKey,
+      cancelRequested: false,
+      error: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -144,13 +159,27 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
       .map(clone);
   }
 
-  async updateRunStatus(tenantId: string, runId: string, status: RunStatus): Promise<RunDoc | null> {
+  async updateRunStatus(
+    tenantId: string,
+    runId: string,
+    status: RunStatus,
+    patch?: { error?: { message: string } | null },
+  ): Promise<RunDoc | null> {
     const run = this.runs.get(this.key(tenantId, runId));
     if (!run) return null;
     run.status = status;
+    if (patch && "error" in patch) run.error = patch.error ?? null;
     run.updatedAt = new Date();
     if (status === "running" && !run.startedAt) run.startedAt = run.updatedAt;
     if (["succeeded", "compensated", "cancelled"].includes(status)) run.finishedAt = run.updatedAt;
+    return clone(run);
+  }
+
+  async requestRunCancellation(tenantId: string, runId: string): Promise<RunDoc | null> {
+    const run = this.runs.get(this.key(tenantId, runId));
+    if (!run) return null;
+    run.cancelRequested = true;
+    run.updatedAt = new Date();
     return clone(run);
   }
 
@@ -163,8 +192,8 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
   ): Promise<StepAttemptDoc | null> {
     const run = this.runs.get(this.key(tenantId, runId));
     if (!run) return null;
-    // Idempotency key from docs/DATA_MODEL.md: runId + stepId + attempt.
-    const attemptKey = `${runId}:${stepId}:${attempt}`;
+    // Idempotency key from docs/DATA_MODEL.md: runId + stepId + kind + attempt.
+    const attemptKey = `${runId}:${stepId}:${patch.kind}:${attempt}`;
     const now = new Date();
     const existing = this.attempts.get(attemptKey);
     if (existing) {
@@ -190,8 +219,44 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
     if (!run) return [];
     return [...this.attempts.values()]
       .filter((a) => a.runId === runId)
-      .sort((a, b) => a.stepId.localeCompare(b.stepId) || a.attempt - b.attempt)
+      .sort(
+        (a, b) =>
+          a.stepId.localeCompare(b.stepId) || a.kind.localeCompare(b.kind) || a.attempt - b.attempt,
+      )
       .map(clone);
+  }
+
+  async recordStepStatus(
+    tenantId: string,
+    runId: string,
+    stepId: string,
+    stepKind: string,
+    status: StepStatus,
+    label?: string,
+  ): Promise<StepStateDoc | null> {
+    const run = this.runs.get(this.key(tenantId, runId));
+    if (!run) return null;
+    const stateKey = `${runId}:${stepId}`;
+    const now = new Date();
+    const existing = this.stepStates.get(stateKey);
+    if (existing) {
+      existing.status = status;
+      existing.stepKind = stepKind;
+      if (label !== undefined) existing.label = label;
+      existing.updatedAt = now;
+      return clone(existing);
+    }
+    const doc: StepStateDoc = {
+      id: randomUUID(), tenantId, runId, stepId, stepKind, label, status, createdAt: now, updatedAt: now,
+    };
+    this.stepStates.set(stateKey, doc);
+    return clone(doc);
+  }
+
+  async listStepStates(tenantId: string, runId: string): Promise<StepStateDoc[]> {
+    const run = this.runs.get(this.key(tenantId, runId));
+    if (!run) return [];
+    return [...this.stepStates.values()].filter((s) => s.runId === runId).map(clone);
   }
 
   async recordAuditEvent(

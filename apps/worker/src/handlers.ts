@@ -20,7 +20,13 @@ export interface StepResult {
  */
 export interface StepHandler {
   execute(context: StepContext): Promise<StepResult>;
-  compensate?(context: StepContext): Promise<void>;
+  /**
+   * Undo a previously succeeded execute(). Returns a StepResult describing
+   * the (simulated) undo so the orchestrator can persist it as a
+   * kind:"compensate" attempt. Throw to signal compensation failure.
+   * Set config.compensateShouldFail (or failCompensation) to simulate that.
+   */
+  compensate?(context: StepContext): Promise<StepResult>;
 }
 
 export type HandlerRegistry = Partial<Record<StepKind, StepHandler>>;
@@ -34,6 +40,10 @@ function delay(ms: number): Promise<void> {
 
 function shouldFail(config: Record<string, unknown>): boolean {
   return config.shouldFail === true || config.fail === true;
+}
+
+function shouldFailCompensation(config: Record<string, unknown>): boolean {
+  return config.compensateShouldFail === true || config.failCompensation === true;
 }
 
 function failureMessage(config: Record<string, unknown>, fallback: string): string {
@@ -85,8 +95,12 @@ export const handlers: HandlerRegistry = {
       }
       return { output: { simulated: true, method, url, status: mockStatus } };
     },
-    compensate: async () => {
-      // A simulated request has no real side effect to undo yet (Week 3).
+    compensate: async (context) => {
+      if (shouldFailCompensation(context.config)) {
+        throw new Error(failureMessage(context.config, "HTTP compensation failed (simulated)."));
+      }
+      // Simulated side effect: the (mock) external call is cancelled/voided.
+      return { output: { compensated: true, action: "cancel_http_side_effect", simulated: true } };
     },
   },
 
@@ -104,8 +118,17 @@ export const handlers: HandlerRegistry = {
       }
       return { output: { completed: true } };
     },
-    compensate: async () => {
-      // Simulated tasks record compensation in run state (Week 3 persistence).
+    compensate: async (context) => {
+      if (shouldFailCompensation(context.config)) {
+        throw new Error(failureMessage(context.config, "Custom task compensation failed (simulated)."));
+      }
+      // Simulated side effect: the task's work is undone (e.g. stock
+      // released, payment refunded). config.compensationAction names it.
+      const action =
+        typeof context.config.compensationAction === "string"
+          ? context.config.compensationAction
+          : "undo_custom_task";
+      return { output: { compensated: true, action, simulated: true } };
     },
   },
 };

@@ -4,9 +4,49 @@ import { z } from "zod";
 export const STEP_KINDS = ["trigger", "http_request", "condition", "wait", "custom_task"] as const;
 export type StepKind = (typeof STEP_KINDS)[number];
 
+/**
+ * Status enums from API Contract v1.1 Section 6. packages/shared is the
+ * single source of truth: the worker state machines (apps/worker/src/state.ts)
+ * and the persistence layer (packages/data) import these instead of
+ * redeclaring them, so API, worker, database, and frontend cannot drift.
+ */
+export const RUN_STATUSES = [
+  "pending",
+  "running",
+  "succeeded",
+  "failed",
+  "compensating",
+  "compensated",
+  "cancelled",
+] as const;
+export type RunStatus = (typeof RUN_STATUSES)[number];
+
+export const STEP_STATUSES = [
+  "pending",
+  "running",
+  "succeeded",
+  "failed",
+  "compensated",
+  "skipped",
+] as const;
+export type StepStatus = (typeof STEP_STATUSES)[number];
+
+/** Attempt status (Section 6): narrower than step status on purpose. */
+export const ATTEMPT_STATUSES = ["running", "succeeded", "failed"] as const;
+export type AttemptStatus = (typeof ATTEMPT_STATUSES)[number];
+
+export const WORKFLOW_STATUSES = ["draft", "published"] as const;
+export type WorkflowStatus = (typeof WORKFLOW_STATUSES)[number];
+
 export const workflowNodeSchema = z.object({
   id: z.string().min(1).max(100),
-  type: z.string().min(1).max(100),
+  // Contract Section 2: type is a step kind; it selects the worker handler.
+  // Unknown kinds are a schema error (400), not a runtime surprise.
+  type: z.enum(STEP_KINDS),
+  /** Optional display name (D2); the run timeline needs it. */
+  label: z.string().min(1).max(200).optional(),
+  /** Optional canvas layout (D2), so saving a draft keeps step positions. */
+  position: z.object({ x: z.number(), y: z.number() }).optional(),
   config: z.record(z.string(), z.unknown()).default({}),
 });
 
@@ -14,6 +54,8 @@ export const workflowEdgeSchema = z.object({
   id: z.string().min(1).max(100),
   from: z.string().min(1).max(100),
   to: z.string().min(1).max(100),
+  /** Optional routing for edges out of a `condition` node (contract 5.4). */
+  branch: z.enum(["true", "false"]).optional(),
 });
 
 export const workflowDefinitionSchema = z.object({
@@ -23,6 +65,19 @@ export const workflowDefinitionSchema = z.object({
 });
 
 export type WorkflowDefinition = z.infer<typeof workflowDefinitionSchema>;
+export type WorkflowNode = z.infer<typeof workflowNodeSchema>;
+export type WorkflowEdge = z.infer<typeof workflowEdgeSchema>;
+
+/**
+ * Draft schema (contract D3 / Section 10): a draft may have zero nodes and
+ * may be graph-invalid while being edited; only the schema is enforced on
+ * save. Publishing requires the full workflowDefinitionSchema plus
+ * validateWorkflowGraph().
+ */
+export const workflowDraftSchema = workflowDefinitionSchema.extend({
+  nodes: z.array(workflowNodeSchema).max(500),
+});
+export type WorkflowDraft = z.infer<typeof workflowDraftSchema>;
 
 export type DefinitionIssue = {
   code: "duplicate_node_id" | "duplicate_edge_id" | "missing_node_reference" | "cycle";

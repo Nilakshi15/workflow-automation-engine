@@ -39,7 +39,7 @@ test("valid graph -> 200", async () => {
 test("cyclic graph -> 422 with cycle issue", async () => {
   const res = await post({
     name: "bad",
-    nodes: [{ id: "a", type: "x" }, { id: "b", type: "x" }],
+    nodes: [{ id: "a", type: "trigger" }, { id: "b", type: "wait" }],
     edges: [{ id: "1", from: "a", to: "b" }, { id: "2", from: "b", to: "a" }],
   });
   assert.equal(res.status, 422);

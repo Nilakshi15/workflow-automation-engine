@@ -17,7 +17,7 @@ Guiding rules (from `docs/TEAM_PLAN.md`):
   query is scoped by it. No route or handler touches a collection without a
   tenant argument.
 - Published workflow versions are immutable.
-- Step attempts are idempotent: key `runId + stepId + attempt`.
+- Step attempts are idempotent: key `runId + stepId + kind + attempt`.
 
 ## Collections
 
@@ -70,6 +70,8 @@ rejected by the repository layer; publishing inserts a new document.
 | `workflowId`, `version` | The immutable version being executed |
 | `status` | Run status — see `apps/worker/src/state.ts` |
 | `idempotencyKey` | Client-supplied key from `POST /runs` |
+| `cancelRequested` | Cooperative cancellation flag polled by the worker |
+| `error` | Terminal failure summary `{ message }` or null |
 | `startedAt`, `finishedAt` | Timestamps |
 | `createdAt`, `updatedAt` | Timestamps |
 
@@ -83,13 +85,17 @@ the same key returns the existing run instead of creating a duplicate.
 | `tenantId` | Owner tenant |
 | `runId` | -> `runs._id` |
 | `stepId` | Node id in the published definition |
-| `attempt` | 1-based attempt number |
-| `status` | Step status — see `apps/worker/src/state.ts` |
-| `output` / `error` | Handler result or failure message |
+| `kind` | `execute` or `compensate` (contract 5.4) |
+| `attempt` | 1-based attempt number within that kind |
+| `status` | Attempt status (`running`/`succeeded`/`failed`) |
+| `output` / `error` | Handler result or `{ message }` failure object |
 | `startedAt`, `finishedAt` | Timestamps |
 
-Unique index: `(runId, stepId, attempt)` — this is the idempotency key that
-makes at-least-once delivery safe.
+Unique index: `(runId, stepId, kind, attempt)` — this is the idempotency
+key that makes at-least-once delivery safe. `kind` is `execute` or
+`compensate` (contract 5.4), and a companion `step_states` collection
+(unique `(runId, stepId)`) holds each step's current status for the
+timeline and for idempotent resume after a worker restart.
 
 ### `audit_events`
 

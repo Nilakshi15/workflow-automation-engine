@@ -1,0 +1,315 @@
+import type { WorkflowDefinition, WorkflowEdge } from "@workflow/shared";
+import type { WorkflowRepository } from "@workflow/data";
+import { getHandler, type HandlerRegistry, type StepContext } from "./handlers.js";
+import { assertRunTransition, assertStepTransition } from "./state.js";
+import { computeBackoffDelayMs, DEFAULT_RETRY_POLICY, type RetryPolicy } from "./backoff.js";
+
+/**
+ * Run-level DAG orchestrator (Member 3). This is the execution engine the
+ * BullMQ consumer in main.ts drives with a single { runId, tenantId } job
+ * (API Contract v1.1 Section 5.2):
+ *
+ *  1. Load the run and its immutable published version, tenant-scoped.
+ *  2. Walk the DAG in topological order, honouring condition branches.
+ *  3. Execute each step through the registered-handler registry, retrying
+ *     with backoff.ts; every attempt is persisted (kind: "execute").
+ *  4. Poll cancelRequested before each step and each retry (5.5/D7);
+ *     stop at that safe boundary and mark the run cancelled.
+ *  5. On terminal step failure, compensate already-succeeded steps in
+ *     reverse execution order (kind: "compensate" attempts), ending the
+ *     run as compensated, or failed if compensation itself fails.
+ *
+ * Idempotent resume: step states and attempts already persisted in the
+ * repository are authoritative. Steps already succeeded/skipped are never
+ * re-executed, so a duplicate delivery or a worker restart safely picks
+ * the run up where it left off.
+ */
+
+export interface ExecuteRunOptions {
+  repository: WorkflowRepository;
+  runId: string;
+  tenantId: string;
+  /** Handler registry; defaults to the real handlers (injectable for tests). */
+  registry?: HandlerRegistry;
+  /** Retry policy; defaults to DEFAULT_RETRY_POLICY (3 attempts). */
+  retryPolicy?: RetryPolicy;
+  /** Sleep between retries; injectable so tests do not wait in real time. */
+  sleep?: (ms: number) => Promise<void>;
+  /** Clock; injectable for deterministic timestamps in tests. */
+  now?: () => Date;
+}
+
+export type ExecuteRunOutcome =
+  | "succeeded"
+  | "compensated"
+  | "failed"
+  | "cancelled"
+  | "already-terminal";
+
+const TERMINAL = new Set(["succeeded", "failed", "compensated", "cancelled"]);
+
+function realSleep(ms: number): Promise<void> {
+  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+}
+
+/** Kahn topological sort; throws on a cycle (defensive: publish validates). */
+export function topologicalOrder(definition: WorkflowDefinition): string[] {
+  const indegree = new Map<string, number>();
+  const outgoing = new Map<string, WorkflowEdge[]>();
+  for (const node of definition.nodes) {
+    indegree.set(node.id, 0);
+    outgoing.set(node.id, []);
+  }
+  for (const edge of definition.edges) {
+    outgoing.get(edge.from)?.push(edge);
+    indegree.set(edge.to, (indegree.get(edge.to) ?? 0) + 1);
+  }
+  const queue = definition.nodes.filter((n) => indegree.get(n.id) === 0).map((n) => n.id);
+  const order: string[] = [];
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    order.push(id);
+    for (const edge of outgoing.get(id) ?? []) {
+      const next = (indegree.get(edge.to) ?? 0) - 1;
+      indegree.set(edge.to, next);
+      if (next === 0) queue.push(edge.to);
+    }
+  }
+  if (order.length !== definition.nodes.length) {
+    throw new Error("Workflow graph contains a cycle; cannot execute.");
+  }
+  return order;
+}
+
+export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRunOutcome> {
+  const repo = options.repository;
+  const registry = options.registry;
+  const policy: Required<RetryPolicy> = { ...DEFAULT_RETRY_POLICY, ...(options.retryPolicy ?? {}) };
+  const sleep = options.sleep ?? realSleep;
+  const now = options.now ?? (() => new Date());
+  const { runId, tenantId } = options;
+
+  const run = await repo.getRun(tenantId, runId);
+  if (!run) throw new Error(`Run '${runId}' not found for tenant.`);
+  if (TERMINAL.has(run.status)) return "already-terminal";
+
+  const workflow = await repo.getWorkflow(tenantId, run.workflowId);
+  if (!workflow) throw new Error(`Workflow '${run.workflowId}' not found for tenant.`);
+  const version = await repo.getVersion(tenantId, run.workflowId, run.version);
+  if (!version) throw new Error(`Workflow version ${run.version} not found for tenant.`);
+  const definition = version.definition;
+
+  // -- Resume state: what a previous (possibly crashed) execution left us.
+  const stepStates = new Map((await repo.listStepStates(tenantId, runId)).map((s) => [s.stepId, s]));
+  const attempts = await repo.listStepAttempts(tenantId, runId);
+  const completedOrder: string[] = []; // succeeded steps, in execution order
+  const conditionResults = new Map<string, boolean>();
+  for (const [stepId, state] of stepStates) {
+    if (state.status === "succeeded") completedOrder.push(stepId);
+  }
+  // Restore condition outcomes from persisted execute attempts on resume.
+  for (const attempt of attempts) {
+    if (attempt.kind === "execute" && attempt.status === "succeeded" && attempt.output) {
+      const result = attempt.output.result;
+      if (typeof result === "boolean") conditionResults.set(attempt.stepId, result);
+    }
+  }
+
+  const transitionRun = async (
+    to: Parameters<typeof assertRunTransition>[1],
+    patch?: { error?: { message: string } | null },
+  ) => {
+    const current = await repo.getRun(tenantId, runId);
+    if (!current) throw new Error(`Run '${runId}' disappeared during execution.`);
+    assertRunTransition(current.status, to);
+    await repo.updateRunStatus(tenantId, runId, to, patch);
+  };
+
+  const setStepStatus = async (
+    node: WorkflowDefinition["nodes"][number],
+    to: Parameters<typeof assertStepTransition>[1],
+  ) => {
+    const current = stepStates.get(node.id)?.status ?? "pending";
+    if (current !== to) assertStepTransition(current, to);
+    const saved = await repo.recordStepStatus(tenantId, runId, node.id, node.type, to, node.label);
+    if (saved) stepStates.set(node.id, saved);
+  };
+
+  const cancellationRequested = async (): Promise<boolean> => {
+    const fresh = await repo.getRun(tenantId, runId);
+    return fresh?.cancelRequested === true;
+  };
+
+  const cancelRun = async (): Promise<ExecuteRunOutcome> => {
+    await transitionRun("cancelled");
+    return "cancelled";
+  };
+
+  // pending -> running (a resumed run is already running).
+  if (run.status === "pending") await transitionRun("running");
+  else if (run.status === "failed" || run.status === "compensating") {
+    // A failed/compensating run picked up again goes straight to compensation.
+    return compensate();
+  }
+
+  const nodesById = new Map(definition.nodes.map((n) => [n.id, n]));
+  const incoming = new Map<string, WorkflowEdge[]>();
+  for (const node of definition.nodes) incoming.set(node.id, []);
+  for (const edge of definition.edges) incoming.get(edge.to)?.push(edge);
+
+  // A step is reachable when at least one incoming edge is "live": its
+  // source succeeded and, for condition sources, the branch matches.
+  // Steps with no incoming edges (triggers/roots) are always reachable.
+  const isReachable = (nodeId: string): boolean => {
+    const edgesIn = incoming.get(nodeId) ?? [];
+    if (edgesIn.length === 0) return true;
+    return edgesIn.some((edge) => {
+      const sourceState = stepStates.get(edge.from)?.status;
+      if (sourceState !== "succeeded") return false;
+      const sourceNode = nodesById.get(edge.from);
+      if (sourceNode?.type !== "condition") return true;
+      if (!edge.branch) return true;
+      return conditionResults.get(edge.from) === (edge.branch === "true");
+    });
+  };
+
+  async function compensate(): Promise<ExecuteRunOutcome> {
+    const current = await repo.getRun(tenantId, runId);
+    if (!current) throw new Error(`Run '${runId}' disappeared during compensation.`);
+    if (current.status === "running" || current.status === "failed") {
+      await transitionRun("compensating");
+    }
+    // Only steps whose handler can undo something need a compensate attempt.
+    const compensable = [...completedOrder].reverse().filter((stepId) => {
+      const node = nodesByIdLocal(stepId);
+      if (!node) return false;
+      try {
+        return typeof getHandler(node.type, registry).compensate === "function";
+      } catch {
+        return false;
+      }
+    });
+    if (compensable.length === 0) {
+      const failedRun = await repo.getRun(tenantId, runId);
+      await repo.updateRunStatus(tenantId, runId, "failed", {
+        error: failedRun?.error ?? { message: "Run failed with nothing to compensate." },
+      });
+      return "failed";
+    }
+    for (const stepId of compensable) {
+      const node = nodesByIdLocal(stepId)!;
+      const handler = getHandler(node.type, registry);
+      const priorCompensations = (await repo.listStepAttempts(tenantId, runId)).filter(
+        (a) => a.stepId === stepId && a.kind === "compensate",
+      );
+      if (priorCompensations.some((a) => a.status === "succeeded")) continue; // already undone
+      const attemptNo = priorCompensations.length + 1;
+      const startedAt = now();
+      await repo.upsertStepAttempt(tenantId, runId, stepId, attemptNo, {
+        kind: "compensate", status: "running", startedAt,
+      });
+      const context: StepContext = {
+        runId, tenantId, stepId, attempt: attemptNo,
+        config: node.config ?? {},
+      };
+      try {
+        const result = await handler.compensate!(context);
+        await repo.upsertStepAttempt(tenantId, runId, stepId, attemptNo, {
+          kind: "compensate", status: "succeeded",
+          output: result?.output, startedAt, finishedAt: now(),
+        });
+        await setStepStatus(node, "compensated");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        await repo.upsertStepAttempt(tenantId, runId, stepId, attemptNo, {
+          kind: "compensate", status: "failed", error: { message }, startedAt, finishedAt: now(),
+        });
+        await transitionRun("failed", { error: { message: `Compensation failed for step '${stepId}': ${message}` } });
+        return "failed";
+      }
+    }
+    await transitionRun("compensated");
+    return "compensated";
+  }
+
+  function nodesByIdLocal(stepId: string) {
+    return definition.nodes.find((n) => n.id === stepId);
+  }
+
+  // -- Main DAG walk ------------------------------------------------------
+  for (const nodeId of topologicalOrder(definition)) {
+    const node = nodesById.get(nodeId)!;
+    const existing = stepStates.get(nodeId)?.status ?? "pending";
+
+    // Resume safety: never re-run a finished step.
+    if (existing === "succeeded" || existing === "skipped" || existing === "compensated") {
+      continue;
+    }
+
+    if (!isReachable(nodeId)) {
+      await setStepStatus(node, "skipped");
+      continue;
+    }
+
+    // Cooperative cancellation: check at the safe boundary before the step.
+    if (await cancellationRequested()) return cancelRun();
+
+    const handler = getHandler(node.type, registry); // throws if unregistered
+    await setStepStatus(node, "running");
+
+    const priorAttempts = attempts.filter(
+      (a) => a.stepId === nodeId && a.kind === "execute",
+    ).length;
+    let succeeded = false;
+    let lastError: Error | null = null;
+
+    for (let attemptNo = priorAttempts + 1; attemptNo <= policy.maxAttempts; attemptNo++) {
+      if (attemptNo > priorAttempts + 1) {
+        // Check cancellation before each retry as well (contract 5.5/D7).
+        if (await cancellationRequested()) return cancelRun();
+        await sleep(computeBackoffDelayMs(attemptNo - 1, policy));
+      }
+      const startedAt = now();
+      await repo.upsertStepAttempt(tenantId, runId, nodeId, attemptNo, {
+        kind: "execute", status: "running", startedAt,
+      });
+      const context: StepContext = {
+        runId, tenantId, stepId: nodeId, attempt: attemptNo, config: node.config ?? {},
+      };
+      try {
+        const result = await handler.execute(context);
+        await repo.upsertStepAttempt(tenantId, runId, nodeId, attemptNo, {
+          kind: "execute", status: "succeeded",
+          output: result?.output, startedAt, finishedAt: now(),
+        });
+        if (node.type === "condition" && typeof result?.output?.result === "boolean") {
+          conditionResults.set(nodeId, result.output.result);
+        }
+        succeeded = true;
+        break;
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error(String(error));
+        await repo.upsertStepAttempt(tenantId, runId, nodeId, attemptNo, {
+          kind: "execute", status: "failed",
+          error: { message: lastError.message }, startedAt, finishedAt: now(),
+        });
+        // Loop retries while attempts remain (backoff applied at loop top).
+      }
+    }
+
+    if (succeeded) {
+      await setStepStatus(node, "succeeded");
+      if (!completedOrder.includes(nodeId)) completedOrder.push(nodeId);
+      continue;
+    }
+
+    // Terminal step failure: mark failed, record the run error, compensate.
+    await setStepStatus(node, "failed");
+    const message = lastError?.message ?? `Step '${nodeId}' failed.`;
+    await repo.updateRunStatus(tenantId, runId, "running", { error: { message } }).catch(() => null);
+    return compensate();
+  }
+
+  await transitionRun("succeeded");
+  return "succeeded";
+}

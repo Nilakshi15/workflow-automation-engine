@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { workflowDefinitionSchema } from "@workflow/shared";
-import { RUN_STATUSES, STEP_STATUSES } from "./types.js";
+import { workflowDefinitionSchema, RUN_STATUSES, STEP_STATUSES, ATTEMPT_STATUSES } from "@workflow/shared";
 
 /**
  * Zod schemas for the persisted documents in docs/DATA_MODEL.md (Member 4).
@@ -11,6 +10,8 @@ import { RUN_STATUSES, STEP_STATUSES } from "./types.js";
 
 export const runStatusSchema = z.enum(RUN_STATUSES);
 export const stepStatusSchema = z.enum(STEP_STATUSES);
+export const attemptStatusSchema = z.enum(ATTEMPT_STATUSES);
+export const attemptKindSchema = z.enum(["execute", "compensate"]);
 
 const id = z.string().min(1);
 const tenantId = z.string().min(1);
@@ -57,6 +58,8 @@ export const runDocSchema = z.object({
   version: z.number().int().min(1),
   status: runStatusSchema,
   idempotencyKey: z.string().min(1).max(200),
+  cancelRequested: z.boolean(),
+  error: z.object({ message: z.string() }).nullable(),
   startedAt: z.coerce.date().optional(),
   finishedAt: z.coerce.date().optional(),
   createdAt: z.coerce.date(),
@@ -68,12 +71,25 @@ export const stepAttemptDocSchema = z.object({
   tenantId,
   runId: id,
   stepId: id,
+  kind: attemptKindSchema,
   attempt: z.number().int().min(1),
-  status: stepStatusSchema,
+  status: attemptStatusSchema,
   output: z.record(z.string(), z.unknown()).optional(),
-  error: z.string().optional(),
+  error: z.object({ message: z.string() }).optional(),
   startedAt: z.coerce.date().optional(),
   finishedAt: z.coerce.date().optional(),
+  createdAt: z.coerce.date(),
+  updatedAt: z.coerce.date(),
+});
+
+export const stepStateDocSchema = z.object({
+  id,
+  tenantId,
+  runId: id,
+  stepId: id,
+  stepKind: z.string().min(1),
+  label: z.string().optional(),
+  status: stepStatusSchema,
   createdAt: z.coerce.date(),
   updatedAt: z.coerce.date(),
 });
