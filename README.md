@@ -8,12 +8,15 @@ exponential backoff, and reverse-order compensation when a step fails.
 > work today; sections marked **Planned** are the four-week MVP roadmap in
 > [`docs/TEAM_PLAN.md`](docs/TEAM_PLAN.md).
 
-> **Latest update (2026-11-12):** orchestration foundation (state machines,
-> handlers, backoff) and the tenant-scoped persistence layer
-> (`@workflow/data`: schemas, MongoDB indexes, repository with in-memory and
-> Mongo implementations, tenant-isolation tests). Details in
-> [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md),
-> [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md), and [`UPDATES.md`](UPDATES.md).
+> **Latest update (2026-11-13):** API + execution engine — workflow CRUD,
+> publish, run start/timeline/cancel endpoints (API Contract v1.1 §7 error
+> format, `X-Tenant-Id` dev tenant header, `Idempotency-Key` run creation)
+> on top of the worker DAG engine, which consumes run-level
+> `{ runId, tenantId }` jobs and walks the whole DAG
+> (topological order, condition branching, retries with persisted attempts,
+> cooperative cancellation, reverse-order compensation, idempotent resume),
+> following API Contract v1.1. Details in
+> [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md) and [`UPDATES.md`](UPDATES.md).
 
 ## What we have done now (2026-11-12)
 
@@ -47,9 +50,23 @@ passes 35/35 (data 10, shared 5, API 4, worker 16), and `npm run check`
 (svelte-check) reports 0 errors. Full history of changes is in
 [`UPDATES.md`](UPDATES.md).
 
-**Still to do (next):** wire API routes and worker persistence to
-`@workflow/data`, tenant-context middleware, and live-Mongo integration
-tests under Docker Compose.
+**Execution engine — `apps/worker` (2026-11-13, API Contract v1.1)**
+- Run-level BullMQ jobs (`{ runId, tenantId }`); the worker connects to
+  MongoDB via `@workflow/data` and runs `ensureIndexes` on startup.
+- DAG orchestrator (`orchestrator.ts`): topological traversal, `condition`
+  branch routing with unchosen branches `skipped`, per-step retries with
+  every attempt persisted (`execute`/`compensate` kinds), cooperative
+  cancellation via `cancelRequested`, and reverse-order compensation
+  ending runs as `compensated` or `failed`.
+- Idempotent resume: succeeded/skipped steps are never re-executed after
+  a duplicate delivery or worker restart; all status writes are guarded
+  by the state machines, whose enums now live in `@workflow/shared`.
+- Shared contract: `node.type` is enforced against `STEP_KINDS`, edges
+  support `branch`, and nodes support optional `label`/`position`.
+
+**Still to do (next):** tenant membership verification + real auth
+(replacing the `X-Tenant-Id` dev stand-in, D4), frontend run/publish UI,
+and live-Mongo/Redis integration tests under Docker Compose.
 
 ## Problem statement
 
@@ -84,8 +101,9 @@ This project makes the process explicit and recoverable:
 | Tenant-scoped repository: draft save, immutable publish, idempotent runs and attempts | Implemented (`@workflow/data`; API wiring Week 2) |
 | Draft saving and immutable published versions | Repository implemented; API routes planned (Week 2) |
 | Organization/tenant model with tenant-scoped queries | Repository implemented; auth/middleware planned (Weeks 1-2) |
-| Run creation, queue dispatch, persisted step state, execution timeline | Planned (Week 3) |
-| Compensation execution and idempotent step-attempt persistence | Planned (Week 3) |
+| Worker execution engine: DAG traversal, branching, persisted attempts/step state, resume | Implemented |
+| Workflow/run API: CRUD, publish, idempotent run start (202), timeline, cancel request | Implemented |
+| Compensation execution and idempotent step-attempt persistence | Implemented (worker) |
 | Run filters, cancellation, structured logs, worker-restart recovery | Planned (Week 4) |
 
 ## Technology stack

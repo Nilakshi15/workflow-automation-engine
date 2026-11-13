@@ -5,7 +5,7 @@
   "workspaces": ["packages/*", "apps/*"],
   "engines": { "node": ">=20" },
   "scripts": {
-    "postinstall": "npm run build -w @workflow/config -w @workflow/shared",
+    "postinstall": "npm run build -w @workflow/config -w @workflow/shared -w @workflow/data",
     "infra:up": "docker compose up -d",
     "infra:down": "docker compose down",
     "dev:api": "npm --workspace @workflow/api run dev",

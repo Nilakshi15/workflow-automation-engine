@@ -12,9 +12,22 @@ export async function validateWorkflow(definition: WorkflowDefinition): Promise<
       headers: { "content-type": "application/json" },
       body: JSON.stringify(definition),
     });
-    const body = (await response.json()) as ValidateWorkflowResponse | { error: string };
+    const body = (await response.json()) as
+      | ValidateWorkflowResponse
+      | { code: string; message: string; errors?: Array<{ code?: string; message: string }> }
+      | { error: string };
 
     if ("valid" in body) return body;
+    // Contract Section 7 error body: { code, message, errors[] }.
+    if ("errors" in body && body.errors) {
+      return {
+        valid: false,
+        issues: body.errors.map((e) => ({ code: e.code ?? body.code, message: e.message })),
+      };
+    }
+    if ("code" in body) {
+      return { valid: false, issues: [{ code: body.code, message: body.message }] };
+    }
     return {
       valid: false,
       issues: [{ code: body.error, message: "The workflow definition is incomplete or malformed." }],

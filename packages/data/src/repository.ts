@@ -1,9 +1,12 @@
 import type { WorkflowDefinition } from "@workflow/shared";
 import type {
+  AttemptKind,
+  AttemptStatus,
   AuditEventDoc,
   RunDoc,
   RunStatus,
   StepAttemptDoc,
+  StepStateDoc,
   StepStatus,
   WorkflowDoc,
   WorkflowVersionDoc,
@@ -24,9 +27,11 @@ export interface CreateRunInput {
 }
 
 export interface StepAttemptPatch {
-  status: StepStatus;
+  /** execute = ran the step; compensate = rolled it back (contract 5.4). */
+  kind: AttemptKind;
+  status: AttemptStatus;
   output?: Record<string, unknown>;
-  error?: string;
+  error?: { message: string };
   startedAt?: Date;
   finishedAt?: Date;
 }
@@ -54,14 +59,29 @@ export interface WorkflowRepository {
    */
   createRun(tenantId: string, input: CreateRunInput): Promise<{ run: RunDoc; created: boolean }>;
   getRun(tenantId: string, runId: string): Promise<RunDoc | null>;
+  /** Look up a run by its idempotency key (start-run endpoint, 5.2). */
+  getRunByIdempotencyKey(tenantId: string, idempotencyKey: string): Promise<RunDoc | null>;
   listRuns(tenantId: string, filter?: { status?: RunStatus }): Promise<RunDoc[]>;
-  /** Set a run's status. Callers must guard the transition with worker state.ts. */
-  updateRunStatus(tenantId: string, runId: string, status: RunStatus): Promise<RunDoc | null>;
+  /**
+   * Set a run's status (and optionally its terminal error). Callers must
+   * guard the transition with the worker state machine (state.ts).
+   */
+  updateRunStatus(
+    tenantId: string,
+    runId: string,
+    status: RunStatus,
+    patch?: { error?: { message: string } | null },
+  ): Promise<RunDoc | null>;
+  /**
+   * Cooperative cancellation (contract 5.5): set cancelRequested. The run's
+   * status only becomes `cancelled` when the worker stops at a safe point.
+   */
+  requestRunCancellation(tenantId: string, runId: string): Promise<RunDoc | null>;
 
   /**
-   * Create or update the attempt keyed by (runId, stepId, attempt). A
-   * duplicate BullMQ delivery updates the same attempt instead of creating
-   * a second one. Returns null when the run is not this tenant's.
+   * Create or update the attempt keyed by (runId, stepId, kind, attempt).
+   * A duplicate BullMQ delivery updates the same attempt instead of
+   * creating a second one. Returns null when the run is not this tenant's.
    */
   upsertStepAttempt(
     tenantId: string,
@@ -71,6 +91,21 @@ export interface WorkflowRepository {
     patch: StepAttemptPatch,
   ): Promise<StepAttemptDoc | null>;
   listStepAttempts(tenantId: string, runId: string): Promise<StepAttemptDoc[]>;
+
+  /**
+   * Record a step's current status within a run. The orchestrator reads
+   * these back on resume (skipping succeeded/skipped steps) and the run
+   * timeline (contract 5.4 steps[]) renders them.
+   */
+  recordStepStatus(
+    tenantId: string,
+    runId: string,
+    stepId: string,
+    stepKind: string,
+    status: StepStatus,
+    label?: string,
+  ): Promise<StepStateDoc | null>;
+  listStepStates(tenantId: string, runId: string): Promise<StepStateDoc[]>;
 
   recordAuditEvent(
     tenantId: string,
