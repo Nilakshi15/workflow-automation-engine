@@ -153,6 +153,13 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
     return run ? clone(run) : null;
   }
 
+  async getRunByIdempotencyKey(tenantId: string, idempotencyKey: string): Promise<RunDoc | null> {
+    const run = [...this.runs.values()].find(
+      (r) => r.tenantId === tenantId && r.idempotencyKey === idempotencyKey,
+    );
+    return run ? clone(run) : null;
+  }
+
   async listRuns(tenantId: string, filter?: { status?: RunStatus }): Promise<RunDoc[]> {
     return [...this.runs.values()]
       .filter((r) => r.tenantId === tenantId && (!filter?.status || r.status === filter.status))

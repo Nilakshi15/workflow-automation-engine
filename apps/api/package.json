@@ -11,8 +11,11 @@
   },
   "dependencies": {
     "@workflow/config": "*",
+    "@workflow/data": "*",
     "@workflow/shared": "*",
-    "express": "^5.1.0"
+    "bullmq": "^5.0.0",
+    "express": "^5.1.0",
+    "ioredis": "^5.0.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.3",
