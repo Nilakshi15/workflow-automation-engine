@@ -59,6 +59,8 @@ export interface WorkflowRepository {
    */
   createRun(tenantId: string, input: CreateRunInput): Promise<{ run: RunDoc; created: boolean }>;
   getRun(tenantId: string, runId: string): Promise<RunDoc | null>;
+  /** Look up a run by its idempotency key (start-run endpoint, 5.2). */
+  getRunByIdempotencyKey(tenantId: string, idempotencyKey: string): Promise<RunDoc | null>;
   listRuns(tenantId: string, filter?: { status?: RunStatus }): Promise<RunDoc[]>;
   /**
    * Set a run's status (and optionally its terminal error). Callers must

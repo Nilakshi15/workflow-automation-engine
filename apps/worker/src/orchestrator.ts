@@ -1,4 +1,4 @@
-import type { WorkflowDefinition, WorkflowEdge } from "@workflow/shared";
+import { topologicalOrder as sharedTopologicalOrder, type WorkflowDefinition, type WorkflowEdge } from "@workflow/shared";
 import type { WorkflowRepository } from "@workflow/data";
 import { getHandler, type HandlerRegistry, type StepContext } from "./handlers.js";
 import { assertRunTransition, assertStepTransition } from "./state.js";
@@ -52,32 +52,10 @@ function realSleep(ms: number): Promise<void> {
   return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
 }
 
-/** Kahn topological sort; throws on a cycle (defensive: publish validates). */
+/** Kahn topological sort (shared); throws on a cycle (defensive: publish validates). */
 export function topologicalOrder(definition: WorkflowDefinition): string[] {
-  const indegree = new Map<string, number>();
-  const outgoing = new Map<string, WorkflowEdge[]>();
-  for (const node of definition.nodes) {
-    indegree.set(node.id, 0);
-    outgoing.set(node.id, []);
-  }
-  for (const edge of definition.edges) {
-    outgoing.get(edge.from)?.push(edge);
-    indegree.set(edge.to, (indegree.get(edge.to) ?? 0) + 1);
-  }
-  const queue = definition.nodes.filter((n) => indegree.get(n.id) === 0).map((n) => n.id);
-  const order: string[] = [];
-  while (queue.length > 0) {
-    const id = queue.shift()!;
-    order.push(id);
-    for (const edge of outgoing.get(id) ?? []) {
-      const next = (indegree.get(edge.to) ?? 0) - 1;
-      indegree.set(edge.to, next);
-      if (next === 0) queue.push(edge.to);
-    }
-  }
-  if (order.length !== definition.nodes.length) {
-    throw new Error("Workflow graph contains a cycle; cannot execute.");
-  }
+  const order = sharedTopologicalOrder(definition);
+  if (!order) throw new Error("Workflow graph contains a cycle; cannot execute.");
   return order;
 }
 

@@ -5,6 +5,31 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-13 — Workflow & run API endpoints (API Contract v1.1)
+
+Branch: `feat/api-workflow-runs`
+
+### Added
+
+- API routes (Sections 4-5): `POST/GET /api/workflows`, `GET/PUT
+  /api/workflows/:id`, `POST /api/workflows/:id/publish`, `POST
+  /api/workflows/:id/runs` (Idempotency-Key required; 202 created, 200
+  on repeat, 409 unpublished), `GET /api/runs` (limit/cursor),
+  `GET /api/runs/:id` (timeline with steps + attempts in execution
+  order), `POST /api/runs/:id/cancel` (sets `cancelRequested`; 409 if
+  terminal).
+- Single contract error body (Section 7) for all routes including
+  validate (400 `invalid_request`, 422 `invalid_workflow_graph` with
+  issue `nodeId`/`edgeId`); frontend client updated to parse it.
+- Tenant context: `X-Tenant-Id` header required (401 without it, D4 dev
+  stand-in); all data access via `@workflow/data`, cross-tenant = 404.
+- `server.ts` wires the Mongo repository + BullMQ queue (`jobId = runId`
+  enqueue dedupe) with an in-memory fallback warning when Mongo is down.
+- `packages/shared`: `topologicalOrder()` helper (worker + timeline
+  share it); data: `getRunByIdempotencyKey`.
+- API tests: lifecycle, tenant isolation, publish 422, run idempotency,
+  timeline, cancellation, 409 unpublished — repo total now 56 tests.
+
 ## 2026-11-13 — End-to-end execution engine (Member 3, API Contract v1.1)
 
 Branch: `feat/worker-orchestration-engine`

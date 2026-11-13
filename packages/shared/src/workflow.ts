@@ -82,6 +82,9 @@ export type WorkflowDraft = z.infer<typeof workflowDraftSchema>;
 export type DefinitionIssue = {
   code: "duplicate_node_id" | "duplicate_edge_id" | "missing_node_reference" | "cycle";
   message: string;
+  /** Optional pointers (contract D2) so the canvas can highlight offenders. */
+  nodeId?: string;
+  edgeId?: string;
 };
 
 /** Checks graph integrity and acyclicity before a definition can be saved or published. */
@@ -92,7 +95,7 @@ export function validateWorkflowGraph(definition: WorkflowDefinition): Definitio
 
   for (const node of definition.nodes) {
     if (nodeIds.has(node.id)) {
-      issues.push({ code: "duplicate_node_id", message: `Node id '${node.id}' is duplicated.` });
+      issues.push({ code: "duplicate_node_id", message: `Node id '${node.id}' is duplicated.`, nodeId: node.id });
     }
     nodeIds.add(node.id);
   }
@@ -102,7 +105,7 @@ export function validateWorkflowGraph(definition: WorkflowDefinition): Definitio
 
   for (const edge of definition.edges) {
     if (edgeIds.has(edge.id)) {
-      issues.push({ code: "duplicate_edge_id", message: `Edge id '${edge.id}' is duplicated.` });
+      issues.push({ code: "duplicate_edge_id", message: `Edge id '${edge.id}' is duplicated.`, edgeId: edge.id });
     }
     edgeIds.add(edge.id);
 
@@ -110,6 +113,7 @@ export function validateWorkflowGraph(definition: WorkflowDefinition): Definitio
       issues.push({
         code: "missing_node_reference",
         message: `Edge '${edge.id}' references a node that does not exist.`,
+        edgeId: edge.id,
       });
       continue;
     }
@@ -135,6 +139,37 @@ export function validateWorkflowGraph(definition: WorkflowDefinition): Definitio
   }
 
   return issues;
+}
+
+/**
+ * Node ids in topological (execution) order (Kahn's algorithm).
+ * Returns null when the graph has a cycle. Used by the worker's DAG
+ * traversal and by the API to render run timelines in execution order.
+ */
+export function topologicalOrder(definition: WorkflowDefinition): string[] | null {
+  const indegree = new Map<string, number>();
+  const outgoing = new Map<string, string[]>();
+  for (const node of definition.nodes) {
+    indegree.set(node.id, 0);
+    outgoing.set(node.id, []);
+  }
+  for (const edge of definition.edges) {
+    if (!indegree.has(edge.from) || !indegree.has(edge.to)) continue;
+    outgoing.get(edge.from)?.push(edge.to);
+    indegree.set(edge.to, (indegree.get(edge.to) ?? 0) + 1);
+  }
+  const queue = definition.nodes.filter((n) => indegree.get(n.id) === 0).map((n) => n.id);
+  const order: string[] = [];
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    order.push(id);
+    for (const next of outgoing.get(id) ?? []) {
+      const remaining = (indegree.get(next) ?? 0) - 1;
+      indegree.set(next, remaining);
+      if (remaining === 0) queue.push(next);
+    }
+  }
+  return order.length === definition.nodes.length ? order : null;
 }
 
 /** Response bodies of POST /api/workflows/validate. */

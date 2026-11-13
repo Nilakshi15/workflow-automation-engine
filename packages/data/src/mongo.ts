@@ -205,6 +205,11 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     return fromStored<RunDoc>(doc as never);
   }
 
+  async getRunByIdempotencyKey(tenantId: string, idempotencyKey: string): Promise<RunDoc | null> {
+    const doc = await this.runs().findOne({ tenantId, idempotencyKey });
+    return fromStored<RunDoc>(doc as never);
+  }
+
   async listRuns(tenantId: string, filter?: { status?: RunStatus }): Promise<RunDoc[]> {
     const query: Record<string, unknown> = { tenantId };
     if (filter?.status) query.status = filter.status;

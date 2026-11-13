@@ -8,8 +8,11 @@ exponential backoff, and reverse-order compensation when a step fails.
 > work today; sections marked **Planned** are the four-week MVP roadmap in
 > [`docs/TEAM_PLAN.md`](docs/TEAM_PLAN.md).
 
-> **Latest update (2026-11-13):** end-to-end execution engine — the worker
-> now consumes run-level `{ runId, tenantId }` jobs and walks the whole DAG
+> **Latest update (2026-11-13):** API + execution engine — workflow CRUD,
+> publish, run start/timeline/cancel endpoints (API Contract v1.1 §7 error
+> format, `X-Tenant-Id` dev tenant header, `Idempotency-Key` run creation)
+> on top of the worker DAG engine, which consumes run-level
+> `{ runId, tenantId }` jobs and walks the whole DAG
 > (topological order, condition branching, retries with persisted attempts,
 > cooperative cancellation, reverse-order compensation, idempotent resume),
 > following API Contract v1.1. Details in
@@ -61,9 +64,9 @@ passes 35/35 (data 10, shared 5, API 4, worker 16), and `npm run check`
 - Shared contract: `node.type` is enforced against `STEP_KINDS`, edges
   support `branch`, and nodes support optional `label`/`position`.
 
-**Still to do (next):** API run/workflow routes (Member 2) that create
-runs and enqueue jobs, tenant-context middleware, and live-Mongo/Redis
-integration tests under Docker Compose.
+**Still to do (next):** tenant membership verification + real auth
+(replacing the `X-Tenant-Id` dev stand-in, D4), frontend run/publish UI,
+and live-Mongo/Redis integration tests under Docker Compose.
 
 ## Problem statement
 
@@ -98,7 +101,8 @@ This project makes the process explicit and recoverable:
 | Tenant-scoped repository: draft save, immutable publish, idempotent runs and attempts | Implemented (`@workflow/data`; API wiring Week 2) |
 | Draft saving and immutable published versions | Repository implemented; API routes planned (Week 2) |
 | Organization/tenant model with tenant-scoped queries | Repository implemented; auth/middleware planned (Weeks 1-2) |
-| Worker execution engine: DAG traversal, branching, persisted attempts/step state, resume | Implemented (API run creation/enqueue still Week 3) |
+| Worker execution engine: DAG traversal, branching, persisted attempts/step state, resume | Implemented |
+| Workflow/run API: CRUD, publish, idempotent run start (202), timeline, cancel request | Implemented |
 | Compensation execution and idempotent step-attempt persistence | Implemented (worker) |
 | Run filters, cancellation, structured logs, worker-restart recovery | Planned (Week 4) |
 
