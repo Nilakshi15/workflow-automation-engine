@@ -16,7 +16,8 @@ test("unique indexes enforce versions, idempotency keys, memberships, and attemp
   assert.deepEqual(uniqueOf(COLLECTIONS.workflowVersions), [{ tenantId: 1, workflowId: 1, version: 1 }]);
   assert.ok(uniqueOf(COLLECTIONS.runs).some((k) => "idempotencyKey" in k && "tenantId" in k));
   assert.deepEqual(uniqueOf(COLLECTIONS.memberships), [{ tenantId: 1, userId: 1 }]);
-  assert.deepEqual(uniqueOf(COLLECTIONS.stepAttempts), [{ runId: 1, stepId: 1, attempt: 1 }]);
+  assert.deepEqual(uniqueOf(COLLECTIONS.stepAttempts), [{ runId: 1, stepId: 1, kind: 1, attempt: 1 }]);
+  assert.deepEqual(INDEX_SPECS[COLLECTIONS.stepStates], [{ key: { runId: 1, stepId: 1 }, unique: true }]);
 });
 
 test("tenant-scoped collections have a tenant-first query index", () => {
@@ -39,6 +40,7 @@ test("all DATA_MODEL collections are named", () => {
     "organizations",
     "runs",
     "step_attempts",
+    "step_states",
     "workflow_versions",
     "workflows",
   ]);

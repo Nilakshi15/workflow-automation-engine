@@ -1,0 +1,261 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { WorkflowDefinition } from "@workflow/shared";
+import { InMemoryWorkflowRepository, type WorkflowRepository } from "@workflow/data";
+import { executeRun } from "./orchestrator.js";
+import type { HandlerRegistry, StepHandler } from "./handlers.js";
+import { handlers as realHandlers } from "./handlers.js";
+
+const TENANT = "tenant-a";
+const noSleep = async () => {};
+
+const handler = (overrides: Partial<StepHandler>): StepHandler => ({
+  execute: async () => ({ output: { completed: true } }),
+  ...overrides,
+});
+
+async function createRun(
+  repo: WorkflowRepository,
+  definition: WorkflowDefinition,
+  idempotencyKey = "key-1",
+): Promise<string> {
+  const workflow = await repo.createWorkflow(TENANT, definition.name, definition);
+  await repo.publishVersion(TENANT, workflow.id, "user-1");
+  const { run } = await repo.createRun(TENANT, {
+    workflowId: workflow.id, version: 1, idempotencyKey,
+  });
+  return run.id;
+}
+
+const linearDef = (): WorkflowDefinition => ({
+  name: "Order fulfillment",
+  nodes: [
+    { id: "trigger", type: "trigger", config: {} },
+    { id: "reserve", type: "custom_task", config: {} },
+    { id: "ship", type: "custom_task", config: {} },
+  ],
+  edges: [
+    { id: "e1", from: "trigger", to: "reserve" },
+    { id: "e2", from: "reserve", to: "ship" },
+  ],
+});
+
+test("(a) happy path: multi-step DAG runs in topological order and succeeds", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const runId = await createRun(repo, linearDef());
+  const calls: string[] = [];
+  const registry: HandlerRegistry = {
+    trigger: handler({ execute: async (c) => { calls.push(c.stepId); return { output: {} }; } }),
+    custom_task: handler({ execute: async (c) => { calls.push(c.stepId); return { output: {} }; } }),
+  };
+
+  const outcome = await executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep });
+
+  assert.equal(outcome, "succeeded");
+  assert.deepEqual(calls, ["trigger", "reserve", "ship"]);
+  const run = await repo.getRun(TENANT, runId);
+  assert.equal(run?.status, "succeeded");
+  const attempts = await repo.listStepAttempts(TENANT, runId);
+  assert.equal(attempts.filter((a) => a.kind === "execute" && a.status === "succeeded").length, 3);
+  const states = await repo.listStepStates(TENANT, runId);
+  assert.ok(states.every((s) => s.status === "succeeded"));
+});
+
+test("(a2) condition branch: unchosen downstream branch is skipped, transitively", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const definition: WorkflowDefinition = {
+    name: "Branching",
+    nodes: [
+      { id: "trigger", type: "trigger", config: {} },
+      { id: "check", type: "condition", config: { result: false } },
+      { id: "yesPath", type: "custom_task", config: {} },
+      { id: "yesChild", type: "custom_task", config: {} },
+      { id: "noPath", type: "custom_task", config: {} },
+    ],
+    edges: [
+      { id: "e1", from: "trigger", to: "check" },
+      { id: "e2", from: "check", to: "yesPath", branch: "true" },
+      { id: "e3", from: "check", to: "noPath", branch: "false" },
+      { id: "e4", from: "yesPath", to: "yesChild" },
+    ],
+  };
+  const runId = await createRun(repo, definition);
+  const executed: string[] = [];
+  const registry: HandlerRegistry = {
+    trigger: handler({}),
+    condition: realHandlers.condition,
+    custom_task: handler({ execute: async (c) => { executed.push(c.stepId); return { output: {} }; } }),
+  };
+
+  const outcome = await executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep });
+
+  assert.equal(outcome, "succeeded");
+  assert.deepEqual(executed, ["noPath"]);
+  const states = new Map((await repo.listStepStates(TENANT, runId)).map((s) => [s.stepId, s.status]));
+  assert.equal(states.get("yesPath"), "skipped");
+  assert.equal(states.get("yesChild"), "skipped");
+  assert.equal(states.get("noPath"), "succeeded");
+});
+
+test("(b) transient failure is retried and recovers", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const runId = await createRun(repo, linearDef());
+  let reserveCalls = 0;
+  const registry: HandlerRegistry = {
+    trigger: handler({}),
+    custom_task: handler({
+      execute: async (c) => {
+        if (c.stepId === "reserve" && ++reserveCalls === 1) throw new Error("transient glitch");
+        return { output: {} };
+      },
+    }),
+  };
+
+  const outcome = await executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep });
+
+  assert.equal(outcome, "succeeded");
+  assert.equal(reserveCalls, 2);
+  const reserveAttempts = (await repo.listStepAttempts(TENANT, runId)).filter(
+    (a) => a.stepId === "reserve" && a.kind === "execute",
+  );
+  assert.deepEqual(reserveAttempts.map((a) => [a.attempt, a.status]), [[1, "failed"], [2, "succeeded"]]);
+  assert.equal(reserveAttempts[0].error?.message, "transient glitch");
+});
+
+test("(c) terminal failure compensates succeeded steps in reverse order -> compensated", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const runId = await createRun(repo, linearDef());
+  const compensationOrder: string[] = [];
+  const registry: HandlerRegistry = {
+    trigger: handler({}), // no compensate: nothing to undo
+    custom_task: handler({
+      execute: async (c) => {
+        if (c.stepId === "ship") throw new Error("Simulated payment failure");
+        return { output: {} };
+      },
+      compensate: async (c) => { compensationOrder.push(c.stepId); return { output: { compensated: true } }; },
+    }),
+  };
+
+  const outcome = await executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep });
+
+  assert.equal(outcome, "compensated");
+  // Only reserve had succeeded AND has a compensate handler; ship failed.
+  assert.deepEqual(compensationOrder, ["reserve"]);
+  const run = await repo.getRun(TENANT, runId);
+  assert.equal(run?.status, "compensated");
+  const compAttempts = (await repo.listStepAttempts(TENANT, runId)).filter((a) => a.kind === "compensate");
+  assert.equal(compAttempts.length, 1);
+  assert.equal(compAttempts[0].stepId, "reserve");
+  const states = new Map((await repo.listStepStates(TENANT, runId)).map((s) => [s.stepId, s.status]));
+  assert.equal(states.get("reserve"), "compensated");
+  assert.equal(states.get("ship"), "failed");
+});
+
+test("(c2) failing compensation ends the run as failed, not compensated", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const runId = await createRun(repo, linearDef());
+  const registry: HandlerRegistry = {
+    trigger: handler({}),
+    custom_task: handler({
+      execute: async (c) => {
+        if (c.stepId === "ship") throw new Error("downstream failed");
+        return { output: {} };
+      },
+      compensate: async () => { throw new Error("refund API down"); },
+    }),
+  };
+
+  const outcome = await executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep });
+
+  assert.equal(outcome, "failed");
+  const run = await repo.getRun(TENANT, runId);
+  assert.equal(run?.status, "failed");
+  assert.match(run?.error?.message ?? "", /Compensation failed/);
+});
+
+test("(d) cancelRequested stops the run at the next step boundary -> cancelled", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const runId = await createRun(repo, linearDef());
+  const executed: string[] = [];
+  const registry: HandlerRegistry = {
+    trigger: handler({ execute: async (c) => { executed.push(c.stepId); return { output: {} }; } }),
+    custom_task: handler({
+      execute: async (c) => {
+        executed.push(c.stepId);
+        // Simulate the API having set cancelRequested while reserve ran.
+        if (c.stepId === "reserve") await repo.requestRunCancellation(TENANT, runId);
+        return { output: {} };
+      },
+    }),
+  };
+
+  const outcome = await executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep });
+
+  assert.equal(outcome, "cancelled");
+  assert.deepEqual(executed, ["trigger", "reserve"]); // ship never started
+  assert.equal((await repo.getRun(TENANT, runId))?.status, "cancelled");
+});
+
+test("(e) resumed job never re-executes succeeded steps (worker restart safety)", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const runId = await createRun(repo, linearDef());
+
+  // Simulate a crashed first execution: trigger+reserve succeeded, run left running.
+  await repo.updateRunStatus(TENANT, runId, "running");
+  await repo.recordStepStatus(TENANT, runId, "trigger", "trigger", "succeeded");
+  await repo.upsertStepAttempt(TENANT, runId, "trigger", 1, { kind: "execute", status: "succeeded", output: {} });
+  await repo.recordStepStatus(TENANT, runId, "reserve", "custom_task", "succeeded");
+  await repo.upsertStepAttempt(TENANT, runId, "reserve", 1, { kind: "execute", status: "succeeded", output: {} });
+
+  const executed: string[] = [];
+  const registry: HandlerRegistry = {
+    trigger: handler({ execute: async (c) => { executed.push(c.stepId); return { output: {} }; } }),
+    custom_task: handler({ execute: async (c) => { executed.push(c.stepId); return { output: {} }; } }),
+  };
+
+  const outcome = await executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep });
+
+  assert.equal(outcome, "succeeded");
+  assert.deepEqual(executed, ["ship"]); // only the unfinished step ran
+
+  // And a duplicate delivery of the finished run is a no-op.
+  const again = await executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep });
+  assert.equal(again, "already-terminal");
+  assert.deepEqual(executed, ["ship"]);
+});
+
+test("tenant isolation: a run cannot be executed under another tenant", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const runId = await createRun(repo, linearDef());
+  await assert.rejects(
+    () => executeRun({ repository: repo, runId, tenantId: "tenant-b", registry: {}, sleep: noSleep }),
+    /not found for tenant/,
+  );
+});
+
+test("real handlers: wait + custom_task deliberate failure drive retry then compensation", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const definition: WorkflowDefinition = {
+    name: "Demo",
+    nodes: [
+      { id: "trigger", type: "trigger", config: {} },
+      { id: "pause", type: "wait", config: { durationMs: 1 } },
+      { id: "pay", type: "custom_task", config: { shouldFail: true, failureMessage: "Simulated payment failure" } },
+    ],
+    edges: [
+      { id: "e1", from: "trigger", to: "pause" },
+      { id: "e2", from: "pause", to: "pay" },
+    ],
+  };
+  const runId = await createRun(repo, definition);
+
+  const outcome = await executeRun({ repository: repo, runId, tenantId: TENANT, sleep: noSleep });
+
+  // pay exhausts 3 attempts; nothing compensable succeeded (trigger/wait
+  // have no compensate), so per contract Section 6 the run is failed.
+  assert.equal(outcome, "failed");
+  const payAttempts = (await repo.listStepAttempts(TENANT, runId)).filter((a) => a.stepId === "pay");
+  assert.equal(payAttempts.length, 3);
+  assert.ok(payAttempts.every((a) => a.error?.message === "Simulated payment failure"));
+});

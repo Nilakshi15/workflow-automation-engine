@@ -62,6 +62,26 @@ test("custom_task deliberate failure drives the compensation demo", async () => 
   assert.equal(typeof getHandler("http_request").compensate, "function");
 });
 
+test("compensate performs a concrete simulated undo and can be made to fail", async () => {
+  const custom = getHandler("custom_task");
+  assert.deepEqual(
+    (await custom.compensate!(ctx({ compensationAction: "refund_payment" }))).output,
+    { compensated: true, action: "refund_payment", simulated: true },
+  );
+  await assert.rejects(
+    () => custom.compensate!(ctx({ compensateShouldFail: true })),
+    /compensation failed \(simulated\)/,
+  );
+
+  const http = getHandler("http_request");
+  assert.deepEqual((await http.compensate!(ctx())).output, {
+    compensated: true,
+    action: "cancel_http_side_effect",
+    simulated: true,
+  });
+  await assert.rejects(() => http.compensate!(ctx({ failCompensation: true })), /compensation failed/);
+});
+
 test("condition reports its branch", async () => {
   assert.deepEqual((await getHandler("condition").execute(ctx({ result: false }))).output, {
     result: false,

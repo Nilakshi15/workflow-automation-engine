@@ -1,30 +1,19 @@
-import type { WorkflowDefinition } from "@workflow/shared";
+import type { AttemptStatus, RunStatus, StepStatus, WorkflowDefinition } from "@workflow/shared";
 
 /**
- * Status names (docs/TEAM_PLAN.md section 6). These mirror the state
- * machines in apps/worker/src/state.ts, which enforce the legal transitions
- * between them; keep the two in sync when statuses change.
+ * Status names (API Contract v1.1 Section 6) live in @workflow/shared as
+ * the single source of truth; they are re-exported here so data-layer
+ * consumers keep one import. The worker state machines
+ * (apps/worker/src/state.ts) enforce the legal transitions between them.
  */
-export const RUN_STATUSES = [
-  "pending",
-  "running",
-  "succeeded",
-  "failed",
-  "compensating",
-  "compensated",
-  "cancelled",
-] as const;
-export type RunStatus = (typeof RUN_STATUSES)[number];
-
-export const STEP_STATUSES = [
-  "pending",
-  "running",
-  "succeeded",
-  "failed",
-  "compensated",
-  "skipped",
-] as const;
-export type StepStatus = (typeof STEP_STATUSES)[number];
+export {
+  RUN_STATUSES,
+  STEP_STATUSES,
+  ATTEMPT_STATUSES,
+  type RunStatus,
+  type StepStatus,
+  type AttemptStatus,
+} from "@workflow/shared";
 
 /** A tenant. Every other tenant-owned document carries this id. */
 export interface Organization {
@@ -75,24 +64,55 @@ export interface RunDoc {
   status: RunStatus;
   /** Client-supplied key making repeated start requests safe. */
   idempotencyKey: string;
+  /** Cooperative cancellation flag (contract 5.5/D7): the worker polls it. */
+  cancelRequested: boolean;
+  /** Terminal failure summary for the run timeline, or null. */
+  error: { message: string } | null;
   startedAt?: Date;
   finishedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
 
-/** One attempt of one step. Unique per (runId, stepId, attempt). */
+/** Whether an attempt executed a step or compensated (rolled back) one. */
+export type AttemptKind = "execute" | "compensate";
+
+/**
+ * One attempt of one step (contract 5.4). Unique per
+ * (runId, stepId, kind, attempt): a compensation is attempt 1 of kind
+ * "compensate" even when the step already has execute attempts.
+ * `status` uses the Attempt status enum (running | succeeded | failed).
+ */
 export interface StepAttemptDoc {
   id: string;
   tenantId: string;
   runId: string;
   stepId: string;
+  kind: AttemptKind;
   attempt: number;
-  status: StepStatus;
+  status: AttemptStatus;
   output?: Record<string, unknown>;
-  error?: string;
+  error?: { message: string };
   startedAt?: Date;
   finishedAt?: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/**
+ * Current state of one step within a run (contract 5.4 `steps[]`). This is
+ * what the orchestrator reads on resume to skip steps already
+ * succeeded/skipped, and what the run timeline renders.
+ */
+export interface StepStateDoc {
+  id: string;
+  tenantId: string;
+  runId: string;
+  stepId: string;
+  /** Step kind from the published version (trigger, wait, ...). */
+  stepKind: string;
+  label?: string;
+  status: StepStatus;
   createdAt: Date;
   updatedAt: Date;
 }

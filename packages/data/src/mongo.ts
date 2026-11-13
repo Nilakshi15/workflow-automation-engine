@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
-import type { Collection, Db, Document, IndexDescription } from "mongodb";
-import { workflowDefinitionSchema } from "@workflow/shared";
+import { MongoClient, type Collection, type Db, type Document, type IndexDescription } from "mongodb";
+import { workflowDefinitionSchema, workflowDraftSchema } from "@workflow/shared";
 import type { WorkflowRepository, CreateRunInput, StepAttemptPatch } from "./repository.js";
 import type {
   AuditEventDoc,
   RunDoc,
   RunStatus,
   StepAttemptDoc,
+  StepStateDoc,
+  StepStatus,
   WorkflowDoc,
   WorkflowVersionDoc,
 } from "./types.js";
@@ -19,6 +21,7 @@ export const COLLECTIONS = {
   workflowVersions: "workflow_versions",
   runs: "runs",
   stepAttempts: "step_attempts",
+  stepStates: "step_states",
   auditEvents: "audit_events",
 } as const;
 
@@ -40,9 +43,10 @@ export const INDEX_SPECS: Record<string, IndexDescription[]> = {
     { key: { tenantId: 1, status: 1, createdAt: -1 } },
   ],
   [COLLECTIONS.stepAttempts]: [
-    { key: { runId: 1, stepId: 1, attempt: 1 }, unique: true },
+    { key: { runId: 1, stepId: 1, kind: 1, attempt: 1 }, unique: true },
     { key: { tenantId: 1, runId: 1 } },
   ],
+  [COLLECTIONS.stepStates]: [{ key: { runId: 1, stepId: 1 }, unique: true }],
   [COLLECTIONS.auditEvents]: [{ key: { tenantId: 1, subjectId: 1, createdAt: -1 } }],
 };
 
@@ -70,6 +74,14 @@ function assertValidDefinition(definition: unknown): void {
   const parsed = workflowDefinitionSchema.safeParse(definition);
   if (!parsed.success) {
     throw new Error(`Invalid workflow definition: ${parsed.error.issues[0]?.message ?? "unknown error"}`);
+  }
+}
+
+/** Drafts may be incomplete (D3): zero nodes allowed, schema only. */
+function assertValidDraft(definition: unknown): void {
+  const parsed = workflowDraftSchema.safeParse(definition);
+  if (!parsed.success) {
+    throw new Error(`Invalid workflow draft: ${parsed.error.issues[0]?.message ?? "unknown error"}`);
   }
 }
 
@@ -101,7 +113,7 @@ export class MongoWorkflowRepository implements WorkflowRepository {
   }
 
   async createWorkflow(tenantId: string, name: string, draft: WorkflowDoc["draft"]): Promise<WorkflowDoc> {
-    assertValidDefinition(draft);
+    assertValidDraft(draft);
     const now = new Date();
     const doc: WorkflowDoc = {
       id: randomUUID(), tenantId, name, draft, latestVersion: 0, createdAt: now, updatedAt: now,
@@ -121,7 +133,7 @@ export class MongoWorkflowRepository implements WorkflowRepository {
   }
 
   async updateDraft(tenantId: string, workflowId: string, draft: WorkflowDoc["draft"]): Promise<WorkflowDoc | null> {
-    assertValidDefinition(draft);
+    assertValidDraft(draft);
     const doc = await this.workflows().findOneAndUpdate(
       { _id: workflowId, tenantId },
       { $set: { draft, updatedAt: new Date() } },
@@ -133,6 +145,8 @@ export class MongoWorkflowRepository implements WorkflowRepository {
   async publishVersion(tenantId: string, workflowId: string, publishedBy: string): Promise<WorkflowVersionDoc | null> {
     const workflow = await this.getWorkflow(tenantId, workflowId);
     if (!workflow) return null;
+    // Publishing requires a complete, schema-valid definition (D3).
+    assertValidDefinition(workflow.draft);
     const version: WorkflowVersionDoc = {
       id: randomUUID(),
       tenantId,
@@ -173,7 +187,14 @@ export class MongoWorkflowRepository implements WorkflowRepository {
 
     const now = new Date();
     const run: RunDoc = {
-      id: randomUUID(), tenantId, ...input, status: "pending", createdAt: now, updatedAt: now,
+      id: randomUUID(),
+      tenantId,
+      ...input,
+      status: "pending",
+      cancelRequested: false,
+      error: null,
+      createdAt: now,
+      updatedAt: now,
     };
     await this.runs().insertOne(toStored(run) as never);
     return { run, created: true };
@@ -191,14 +212,29 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     return docs.map((d) => fromStored<RunDoc>(d as never)).filter((d) => d !== null);
   }
 
-  async updateRunStatus(tenantId: string, runId: string, status: RunStatus): Promise<RunDoc | null> {
+  async updateRunStatus(
+    tenantId: string,
+    runId: string,
+    status: RunStatus,
+    patch?: { error?: { message: string } | null },
+  ): Promise<RunDoc | null> {
     const now = new Date();
     const $set: Record<string, unknown> = { status, updatedAt: now };
+    if (patch && "error" in patch) $set.error = patch.error ?? null;
     if (status === "running") $set.startedAt = now;
     if (["succeeded", "compensated", "cancelled"].includes(status)) $set.finishedAt = now;
     const doc = await this.runs().findOneAndUpdate(
       { _id: runId, tenantId },
       { $set },
+      { returnDocument: "after" },
+    );
+    return fromStored<RunDoc>(doc as never);
+  }
+
+  async requestRunCancellation(tenantId: string, runId: string): Promise<RunDoc | null> {
+    const doc = await this.runs().findOneAndUpdate(
+      { _id: runId, tenantId },
+      { $set: { cancelRequested: true, updatedAt: new Date() } },
       { returnDocument: "after" },
     );
     return fromStored<RunDoc>(doc as never);
@@ -215,10 +251,10 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     if (!run) return null;
     const now = new Date();
     const doc = await this.attempts().findOneAndUpdate(
-      { runId, stepId, attempt },
+      { runId, stepId, kind: patch.kind, attempt },
       {
         $set: { tenantId, ...patch, updatedAt: now },
-        $setOnInsert: { _id: randomUUID(), runId, stepId, attempt, createdAt: now },
+        $setOnInsert: { _id: randomUUID(), runId, stepId, kind: patch.kind, attempt, createdAt: now },
       },
       { upsert: true, returnDocument: "after" },
     );
@@ -230,6 +266,39 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     if (!run) return [];
     const docs = await this.attempts().find({ tenantId, runId }).sort({ stepId: 1, attempt: 1 }).toArray();
     return docs.map((d) => fromStored<StepAttemptDoc>(d as never)).filter((d) => d !== null);
+  }
+
+  private stepStates(): Collection<Stored<StepStateDoc> & Document> {
+    return this.db.collection(COLLECTIONS.stepStates);
+  }
+
+  async recordStepStatus(
+    tenantId: string,
+    runId: string,
+    stepId: string,
+    stepKind: string,
+    status: StepStatus,
+    label?: string,
+  ): Promise<StepStateDoc | null> {
+    const run = await this.getRun(tenantId, runId);
+    if (!run) return null;
+    const now = new Date();
+    const doc = await this.stepStates().findOneAndUpdate(
+      { runId, stepId },
+      {
+        $set: { tenantId, stepKind, status, ...(label !== undefined ? { label } : {}), updatedAt: now },
+        $setOnInsert: { _id: randomUUID(), runId, stepId, createdAt: now },
+      },
+      { upsert: true, returnDocument: "after" },
+    );
+    return fromStored<StepStateDoc>(doc as never);
+  }
+
+  async listStepStates(tenantId: string, runId: string): Promise<StepStateDoc[]> {
+    const run = await this.getRun(tenantId, runId);
+    if (!run) return [];
+    const docs = await this.stepStates().find({ tenantId, runId }).toArray();
+    return docs.map((d) => fromStored<StepStateDoc>(d as never)).filter((d) => d !== null);
   }
 
   async recordAuditEvent(
@@ -255,4 +324,23 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     const docs = await this.audit().find(query).toArray();
     return docs.map((d) => fromStored<AuditEventDoc>(d as never)).filter((d) => d !== null);
   }
+}
+
+/**
+ * Connect to MongoDB, create indexes, and return a ready repository.
+ * The API/worker call this on startup (contract: run ensureIndexes first).
+ * The database name comes from the URI path, defaulting to workflow_engine.
+ */
+export async function connectWorkflowRepository(
+  mongodbUri: string,
+): Promise<{ repository: MongoWorkflowRepository; close: () => Promise<void> }> {
+  const client = new MongoClient(mongodbUri);
+  await client.connect();
+  const dbName = new URL(mongodbUri).pathname.replace(/^\//, "") || "workflow_engine";
+  const db = client.db(dbName);
+  await ensureIndexes(db);
+  return {
+    repository: new MongoWorkflowRepository(db),
+    close: () => client.close(),
+  };
 }

@@ -5,6 +5,44 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-13 — End-to-end execution engine (Member 3, API Contract v1.1)
+
+Branch: `feat/worker-orchestration-engine`
+
+### Added
+
+- `apps/worker/src/orchestrator.ts` — run-level DAG execution: topological
+  traversal, condition branching with transitive `skipped`, retries (3
+  attempts, backoff) with every attempt persisted, cooperative
+  cancellation via `cancelRequested`, reverse-order compensation
+  (`compensated` vs `failed`), and idempotent resume (succeeded/skipped
+  steps never re-executed). All status writes go through the state
+  machines in `state.ts`.
+- Tests for the orchestrator: happy path, condition branching, transient
+  retry recovery, compensation success and failure, mid-run cancellation,
+  restart/duplicate-delivery resume, tenant isolation (repo total now 51).
+
+### Changed
+
+- `packages/shared`: status enums (`RUN/STEP/ATTEMPT/WORKFLOW`) are now
+  the single source of truth; `node.type` validates against `STEP_KINDS`;
+  edges accept optional `branch`; nodes accept optional `label`/`position`;
+  added `workflowDraftSchema` (zero-node drafts, D3) and `WorkflowNode`/
+  `WorkflowEdge` type exports.
+- `apps/worker/src/main.ts`: consumes `{ runId, tenantId }` jobs
+  (contract 5.2) instead of per-step payloads; connects MongoDB via
+  `connectWorkflowRepository` (`ensureIndexes` on startup); BullMQ
+  `lockDuration 120000` / `lockRenewTime 30000`.
+- `handlers.ts`: `compensate()` performs concrete simulated undo actions
+  (`cancel_http_side_effect`, named `compensationAction`) and supports
+  simulated compensation failure (`compensateShouldFail`).
+- `packages/data`: attempts persist `kind: execute|compensate` with
+  attempt-scoped status and `error: { message }`, unique key is now
+  `(runId, stepId, kind, attempt)`; runs carry `cancelRequested` and
+  `error`; new `step_states` persistence for the timeline/resume;
+  `requestRunCancellation`; `connectWorkflowRepository` helper.
+- Root `postinstall` also builds `@workflow/data`.
+
 ## 2026-11-12 — Merged to `dev` + README "What we have done now"
 
 - PRs #1 (orchestration foundation) and #2 (tenant-scoped persistence)
