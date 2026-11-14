@@ -54,8 +54,9 @@ code is unchanged by this integration.
 
 - PR into `dev` requests Nilakshi's review of her own UI's integration
   (credit and final say stay with her) and notes the 2 tenant fixes.
-- pkpkpk182004's PR #5 (CI) reviewed separately; only adds
-  `.github/workflows/ci.yml`, no conflicts with anything.
+- pkpkpk182004's PR #5 (CI) reviewed with an approving comment and
+  merged; the first CI run on `dev` passed (build/test/check). This
+  integration PR is mergeable/clean on top of that state.
 - Moulya's docs-only branches (`feature/backend-api`,
   `feat/api-validation-contract`) are superseded by the implemented API
   and `docs/API_CONTRACT.md`; no action taken on his branches — a polite
