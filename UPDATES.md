@@ -5,6 +5,21 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-14 — Integrated Nilakshi's frontend branch into dev (integration)
+
+- Merged `feature/frontend-developer` (Nilakshi) via
+  `integrate/nika-frontend` without modifying her branch. Only 4 files
+  conflicted (`api.ts`, `editor.svelte.ts`, `PageHeading.svelte`,
+  `+page.svelte`); all resolved in favour of her UI, which supersedes
+  the minimal PR #7 panel (`RunPanel.svelte` removed; her runs pages
+  replace it).
+- Two backend-compat fixes: default tenant `demo-tenant`, and the API
+  client now sends `X-User-Id: demo-user` for dev membership auth.
+- Her work adds: NodeInspector node-config editing, workflows/runs
+  pages, run monitoring, dashboard home, `docs/API_CONTRACT.md`.
+- Verified: build, svelte-check, 58/58 tests. Full detail and the
+  communications log are in `docs/INTEGRATION.md`.
+
 ## 2026-11-14 — Frontend publish & run flow (canvas -> API -> timeline)
 
 Branch: `feat/web-publish-run-flow`
