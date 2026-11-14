@@ -39,3 +39,113 @@ export async function validateWorkflow(definition: WorkflowDefinition): Promise<
     };
   }
 }
+
+// ---------------------------------------------------------------------------
+// Workflow lifecycle + runs (API Contract v1.1 Sections 4-5).
+// Tenant context uses the D4 dev stand-in: demo-tenant / demo-user, which
+// the API server seeds and membership-checks in AUTH_MODE=dev.
+// ---------------------------------------------------------------------------
+
+export const TENANT_HEADERS = {
+  "x-tenant-id": "demo-tenant",
+  "x-user-id": "demo-user",
+} as const;
+
+export interface WorkflowResource {
+  id: string;
+  name: string;
+  status: "draft" | "published";
+  latestVersion: number | null;
+  nodes: WorkflowDefinition["nodes"];
+  edges: WorkflowDefinition["edges"];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RunStep {
+  nodeId: string;
+  label: string;
+  kind: string;
+  status: string;
+  attempts: Array<{
+    attempt: number;
+    kind: "execute" | "compensate";
+    status: string;
+    startedAt: string | null;
+    finishedAt: string | null;
+    error: { message: string } | null;
+  }>;
+}
+
+export interface RunDetail {
+  id: string;
+  workflowId: string;
+  versionNumber: number;
+  status: string;
+  cancelRequested: boolean;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  error: { message: string } | null;
+  steps: RunStep[];
+}
+
+export class ApiError extends Error {
+  constructor(
+    public code: string,
+    message: string,
+    public status: number,
+  ) {
+    super(message);
+  }
+}
+
+async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...init,
+      headers: { "content-type": "application/json", ...TENANT_HEADERS, ...(init.headers ?? {}) },
+    });
+  } catch {
+    throw new ApiError("api_unavailable", "API is unavailable. Start the API server and try again.", 502);
+  }
+  const body = (await response.json().catch(() => ({}))) as { code?: string; message?: string };
+  if (!response.ok) {
+    throw new ApiError(body.code ?? "internal_error", body.message ?? `Request failed (${response.status}).`, response.status);
+  }
+  return body as T;
+}
+
+export function createWorkflow(definition: WorkflowDefinition): Promise<{ workflow: WorkflowResource }> {
+  return apiFetch("/api/workflows", { method: "POST", body: JSON.stringify(definition) });
+}
+
+export function saveWorkflow(id: string, definition: WorkflowDefinition): Promise<{ workflow: WorkflowResource }> {
+  return apiFetch(`/api/workflows/${id}`, { method: "PUT", body: JSON.stringify(definition) });
+}
+
+export function publishWorkflow(id: string): Promise<{
+  workflow: WorkflowResource;
+  version: { id: string; workflowId: string; versionNumber: number; createdAt: string };
+}> {
+  return apiFetch(`/api/workflows/${id}/publish`, { method: "POST" });
+}
+
+/** Idempotency-Key is generated once per user click (contract 5.2). */
+export function startRun(workflowId: string, idempotencyKey: string): Promise<{ run: RunDetail }> {
+  return apiFetch(`/api/workflows/${workflowId}/runs`, {
+    method: "POST",
+    headers: { "idempotency-key": idempotencyKey },
+  });
+}
+
+export function getRun(runId: string): Promise<{ run: RunDetail }> {
+  return apiFetch(`/api/runs/${runId}`);
+}
+
+export function cancelRun(runId: string): Promise<{ run: RunDetail }> {
+  return apiFetch(`/api/runs/${runId}/cancel`, { method: "POST" });
+}
+
+export const TERMINAL_RUN_STATUSES = new Set(["succeeded", "failed", "compensated", "cancelled"]);

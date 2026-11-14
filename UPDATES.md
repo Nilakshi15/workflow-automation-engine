@@ -5,6 +5,23 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-14 — Frontend publish & run flow (canvas -> API -> timeline)
+
+Branch: `feat/web-publish-run-flow`
+
+- `apps/web/src/lib/api.ts`: workflow/run client for contract Sections
+  4-5 (create/save/publish/start-run/get-run/cancel) with the Section 7
+  `ApiError` shape and D4 demo tenant headers (`demo-tenant`/`demo-user`).
+- `editor.svelte.ts`: save draft (create then PUT), publish (saves first,
+  per contract 4.6), start run (publishes if needed, one Idempotency-Key
+  per click), and 2-second polling of the run until a terminal status
+  (Section 8). Definitions now send node `label`/`position` (D2).
+- UI: Save draft / Publish / Run workflow buttons in the heading (draft
+  badge shows `Published v<n>`), new `RunPanel` timeline component
+  showing run status and per-step attempts.
+- Live smoke test: API server (in-memory fallback) — health, validate,
+  create, publish v1 verified over HTTP; non-member correctly got 403.
+
 ## 2026-11-13 — Week 2: tenant context with membership verification (Member 4)
 
 Branch: `feat/week2-tenant-context`
