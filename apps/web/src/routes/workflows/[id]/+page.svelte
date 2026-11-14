@@ -1,0 +1,113 @@
+<script lang="ts">
+  import { page } from "$app/stores";
+  import CanvasPanel from "$lib/components/CanvasPanel.svelte";
+  import PageHeading from "$lib/components/PageHeading.svelte";
+  import StepPalette from "$lib/components/StepPalette.svelte";
+  import Toast from "$lib/components/Toast.svelte";
+  import { WorkflowEditor } from "$lib/editor.svelte";
+  import { getWorkflow } from "$lib/api";
+  import { onMount } from "svelte";
+
+  const editor = new WorkflowEditor();
+
+  let loading = $state(true);
+  let loadError = $state<string | null>(null);
+  let toastMessage = $state<string | null>(null);
+  let toastType = $state<"success" | "error" | "info">("info");
+
+  const workflowId = $derived($page.params.id);
+
+  async function load() {
+    if (!workflowId || workflowId === "new") {
+      editor.resetNewWorkflow();
+      loading = false;
+      return;
+    }
+
+    loading = true;
+    loadError = null;
+
+    try {
+      const detail = await getWorkflow(workflowId);
+      editor.loadWorkflow(detail);
+    } catch (err) {
+      loadError = err instanceof Error ? err.message : "Failed to load workflow draft.";
+    } finally {
+      loading = false;
+    }
+  }
+
+  onMount(() => {
+    load();
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (editor.saveStatus === "unsaved") {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  });
+
+  function handlePublishSuccess(versionNumber: number) {
+    toastMessage = `Workflow successfully published as immutable version v${versionNumber}!`;
+    toastType = "success";
+  }
+</script>
+
+{#if loading}
+  <div style="flex: 1; display: flex; align-items: center; justify-content: center; height: calc(100vh - 60px);">
+    <div style="text-align: center; color: var(--text-muted);">
+      <div style="font-size: 28px; margin-bottom: 8px;">⚙️</div>
+      <div style="font-size: 13px; font-weight: 600;">Loading workflow studio...</div>
+    </div>
+  </div>
+{:else if loadError}
+  <div style="padding: 40px; max-width: 600px; margin: 40px auto; text-align: center;">
+    <div style="font-size: 36px; margin-bottom: 12px;">⚠️</div>
+    <h2 style="font-size: 18px; font-weight: 700; color: var(--text-primary); margin: 0 0 8px;">
+      Unable to load workflow
+    </h2>
+    <p style="font-size: 13px; color: var(--text-secondary); margin: 0 0 20px;">
+      {loadError}
+    </p>
+    <div style="display: flex; justify-content: center; gap: 12px;">
+      <a href="/workflows" class="btn btn-secondary btn-sm">← Back to Workflows</a>
+      <button class="btn btn-primary btn-sm" onclick={load}>Retry</button>
+    </div>
+  </div>
+{:else}
+  <PageHeading {editor} onpublishsuccess={handlePublishSuccess} />
+
+  <section class="editor-container">
+    <StepPalette onadd={(step) => editor.addStep(step)} />
+    <CanvasPanel {editor} />
+  </section>
+
+  {#if editor.validation}
+    <Toast
+      validation={editor.validation}
+      ondismiss={() => editor.clearValidation()}
+    />
+  {/if}
+
+  {#if editor.errorMessage}
+    <Toast
+      message={editor.errorMessage}
+      type="error"
+      ondismiss={() => (editor.errorMessage = null)}
+    />
+  {/if}
+
+  {#if toastMessage}
+    <Toast
+      message={toastMessage}
+      type={toastType}
+      ondismiss={() => (toastMessage = null)}
+    />
+  {/if}
+{/if}
