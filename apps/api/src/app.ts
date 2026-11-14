@@ -15,6 +15,7 @@ export function createApp(deps?: Partial<ApiDependencies>) {
       (async ({ runId, tenantId }) => {
         console.log(`Enqueued run ${runId} for tenant ${tenantId} (in-memory dev mode)`);
       }),
+    authMode: deps?.authMode ?? "header",
   };
 
   const app = express();

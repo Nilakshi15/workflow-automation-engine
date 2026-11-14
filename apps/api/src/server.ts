@@ -1,6 +1,6 @@
 import { Queue } from "bullmq";
 import { Redis } from "ioredis";
-import { connectWorkflowRepository, InMemoryWorkflowRepository, type WorkflowRepository } from "@workflow/data";
+import { connectWorkflowRepository, InMemoryWorkflowRepository, seedDemoTenant, type WorkflowRepository } from "@workflow/data";
 import { createApp } from "./app.js";
 import { config } from "./config.js";
 
@@ -29,7 +29,14 @@ async function start(): Promise<void> {
   const connection = new Redis(process.env.REDIS_URL ?? config.REDIS_URL, { maxRetriesPerRequest: null });
   const queue = new Queue(queueName, { connection });
 
+  // Contract D4 dev auth: require membership-checked tenant headers and
+  // seed the demo tenant/user so local development works immediately.
+  // AUTH_MODE=header disables membership checks (trusted X-Tenant-Id).
+  const authMode = process.env.AUTH_MODE === "header" ? "header" : "dev";
+  if (authMode === "dev") await seedDemoTenant(repository);
+
   const app = createApp({
+    authMode,
     repository,
     enqueueRun: async ({ runId, tenantId }) => {
       // jobId = runId makes a repeated enqueue of the same run a no-op.

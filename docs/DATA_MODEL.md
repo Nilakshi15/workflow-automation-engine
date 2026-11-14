@@ -140,4 +140,6 @@ Append-only record of significant actions (`workflow.published`,
   `packages/data` already cover the semantics against the in-memory
   implementation.
 - Tenant context middleware deriving `tenantId` from authenticated
-  membership (Week 2, with Member 2).
+  membership (Week 2, with Member 2) — **done:** API `authMode: "dev"`
+  verifies `X-User-Id` membership via this repository (401/403), seeded
+  by `seedDemoTenant`; real JWT auth is still a later replacement.
