@@ -151,3 +151,31 @@ test("starting a run of an unpublished workflow is a 409", async () => {
   assert.equal(res.status, 409);
   assert.equal(((await res.json()) as { code: string }).code, "workflow_not_published");
 });
+
+test("dev auth mode: membership is verified (401 no user, 403 non-member, 200 member)", async () => {
+  const { InMemoryWorkflowRepository, seedDemoTenant, DEMO_TENANT_ID, DEMO_USER_ID } =
+    await import("@workflow/data");
+  const repo = new InMemoryWorkflowRepository();
+  await seedDemoTenant(repo);
+  const { createApp } = await import("./app.js");
+  const devApp = createApp({ repository: repo, enqueueRun: async () => {}, authMode: "dev" });
+  const devServer = devApp.listen(0);
+  await new Promise((resolve) => devServer.once("listening", resolve));
+  const { port } = devServer.address() as import("node:net").AddressInfo;
+  const devBase = `http://127.0.0.1:${port}`;
+  try {
+    const noUser = await fetch(`${devBase}/api/workflows`, { headers: { "x-tenant-id": DEMO_TENANT_ID } });
+    assert.equal(noUser.status, 401);
+    const stranger = await fetch(`${devBase}/api/workflows`, {
+      headers: { "x-tenant-id": DEMO_TENANT_ID, "x-user-id": "stranger" },
+    });
+    assert.equal(stranger.status, 403);
+    assert.equal(((await stranger.json()) as { code: string }).code, "forbidden");
+    const member = await fetch(`${devBase}/api/workflows`, {
+      headers: { "x-tenant-id": DEMO_TENANT_ID, "x-user-id": DEMO_USER_ID },
+    });
+    assert.equal(member.status, 200);
+  } finally {
+    devServer.close();
+  }
+});

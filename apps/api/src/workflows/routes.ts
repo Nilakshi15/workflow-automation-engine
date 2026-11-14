@@ -20,19 +20,47 @@ export interface ApiDependencies {
   repository: WorkflowRepository;
   /** Enqueue a run-level job { runId, tenantId } (Section 5.2). */
   enqueueRun: (job: { runId: string; tenantId: string }) => Promise<void>;
+  /**
+   * Tenant context mode (contract D4):
+   * - "header" (default, tests/local): X-Tenant-Id is required and trusted
+   *   as the tenant scope.
+   * - "dev": X-Tenant-Id + X-User-Id are required and the user must be a
+   *   member of the tenant (seeded demo data in server.ts). Non-members
+   *   get 403; missing identity gets 401. Real JWT auth replaces this.
+   */
+  authMode?: "header" | "dev";
 }
 
 type TenantRequest = Request & { tenantId?: string };
 
-/** Require X-Tenant-Id on every non-validate route (401 when absent). */
-export function requireTenant(request: TenantRequest, response: Response, next: () => void): void {
-  const tenantId = request.header("x-tenant-id");
-  if (!tenantId) {
-    sendError(response, 401, "unauthenticated", "Missing X-Tenant-Id tenant context header.");
-    return;
-  }
-  request.tenantId = tenantId;
-  next();
+/**
+ * Tenant-context middleware factory. In "header" mode it only requires
+ * X-Tenant-Id. In "dev" mode (D4) it also requires X-User-Id and verifies
+ * membership against the data layer before attaching the tenant scope.
+ */
+export function makeRequireTenant(deps: ApiDependencies) {
+  return async (request: TenantRequest, response: Response, next: () => void): Promise<void> => {
+    const tenantId = request.header("x-tenant-id");
+    if (!tenantId) {
+      sendError(response, 401, "unauthenticated", "Missing X-Tenant-Id tenant context header.");
+      return;
+    }
+    if (deps.authMode === "dev") {
+      const userId = request.header("x-user-id");
+      if (!userId) {
+        sendError(response, 401, "unauthenticated", "Missing X-User-Id identity header.");
+        return;
+      }
+      const membership = await deps.repository.getMembership(tenantId, userId);
+      if (!membership) {
+        sendError(response, 403, "forbidden", "User is not a member of this tenant.");
+        return;
+      }
+      (request as TenantRequest & { userId?: string }).userId = userId;
+    }
+    request.tenantId = tenantId;
+    next();
+  };
 }
 
 const paramId = (request: Request): string => String(request.params.id);
@@ -91,7 +119,7 @@ export function createWorkflowRouter(deps: ApiDependencies): Router {
   });
 
   // Everything below requires tenant context.
-  router.use(requireTenant);
+  router.use(makeRequireTenant(deps));
 
   // --- Workflow CRUD and publish (Week 2, contract Section 4) -----------
   router.post("/", async (request: TenantRequest, response) => {
@@ -245,7 +273,7 @@ export function createWorkflowRouter(deps: ApiDependencies): Router {
 export function createRunsRouter(deps: ApiDependencies): Router {
   const router = Router();
   const repo = deps.repository;
-  router.use(requireTenant);
+  router.use(makeRequireTenant(deps));
 
   // --- Run history (Section 5.3; limit now, cursor as offset) ----------
   router.get("/", async (request: TenantRequest, response) => {

@@ -5,6 +5,24 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-13 — Week 2: tenant context with membership verification (Member 4)
+
+Branch: `feat/week2-tenant-context`
+
+- `@workflow/data`: organizations/memberships repository methods
+  (create/get/list, unique per tenant+user) and `seedDemoTenant()`
+  (`demo-tenant` / `demo-user`, owner) for contract D4 local development.
+- API: tenant middleware now supports `authMode: "dev"` — requires
+  `X-Tenant-Id` + `X-User-Id` and verifies membership in the data layer
+  (401 missing identity, 403 non-member). `server.ts` defaults to dev
+  mode and seeds the demo tenant; `AUTH_MODE=header` keeps the trusted
+  header-only behaviour used by tests.
+- Week 1 verified before starting (see README/UPDATES history): contracts,
+  schemas, and worker execution/orchestration/retry/compensation are
+  implemented and covered by tests (56 passing at audit time).
+- Still external: GitHub branch protection must be enabled by the repo
+  owner (no admin access from this account).
+
 ## 2026-11-13 — Workflow & run API endpoints (API Contract v1.1)
 
 Branch: `feat/api-workflow-runs`

@@ -3,6 +3,9 @@ import { workflowDefinitionSchema, workflowDraftSchema } from "@workflow/shared"
 import type { WorkflowRepository, CreateRunInput, StepAttemptPatch } from "./repository.js";
 import type {
   AuditEventDoc,
+  Membership,
+  MembershipRole,
+  Organization,
   RunDoc,
   RunStatus,
   StepAttemptDoc,
@@ -45,10 +48,41 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
   private attempts = new Map<string, StepAttemptDoc>();
   private auditEvents = new Map<string, AuditEventDoc>();
   private stepStates = new Map<string, StepStateDoc>();
+  private organizations = new Map<string, Organization>();
+  private memberships = new Map<string, Membership>();
 
   /** Storage key that always includes the tenant (attempts key on the run instead). */
   private key(tenantId: string, id: string): string {
     return `${tenantId}:${id}`;
+  }
+
+  async createOrganization(name: string, id?: string): Promise<Organization> {
+    const now = new Date();
+    const doc: Organization = { id: id ?? randomUUID(), name, createdAt: now, updatedAt: now };
+    this.organizations.set(doc.id, doc);
+    return clone(doc);
+  }
+
+  async getOrganization(tenantId: string): Promise<Organization | null> {
+    const doc = this.organizations.get(tenantId);
+    return doc ? clone(doc) : null;
+  }
+
+  async createMembership(tenantId: string, userId: string, role: MembershipRole): Promise<Membership> {
+    const existing = await this.getMembership(tenantId, userId);
+    if (existing) return existing;
+    const doc: Membership = { id: randomUUID(), tenantId, userId, role, createdAt: new Date() };
+    this.memberships.set(`${tenantId}:${userId}`, doc);
+    return clone(doc);
+  }
+
+  async getMembership(tenantId: string, userId: string): Promise<Membership | null> {
+    const doc = this.memberships.get(`${tenantId}:${userId}`);
+    return doc ? clone(doc) : null;
+  }
+
+  async listMemberships(tenantId: string): Promise<Membership[]> {
+    return [...this.memberships.values()].filter((m) => m.tenantId === tenantId).map(clone);
   }
 
   async createWorkflow(tenantId: string, name: string, draft: WorkflowDoc["draft"]): Promise<WorkflowDoc> {

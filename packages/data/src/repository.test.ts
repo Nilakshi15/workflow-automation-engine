@@ -170,3 +170,16 @@ test("step states and cancellation requests persist per tenant", async () => {
   // Status only becomes cancelled when the worker stops at a safe point.
   assert.equal(requested?.status, "pending");
 });
+
+test("organizations, memberships, and demo tenant seeding", async () => {
+  const { seedDemoTenant, DEMO_TENANT_ID, DEMO_USER_ID } = await import("./seed.js");
+  const repo = new InMemoryWorkflowRepository();
+  await seedDemoTenant(repo);
+  await seedDemoTenant(repo); // idempotent
+  assert.equal((await repo.getOrganization(DEMO_TENANT_ID))?.name, "Demo Organization");
+  const membership = await repo.getMembership(DEMO_TENANT_ID, DEMO_USER_ID);
+  assert.equal(membership?.role, "owner");
+  assert.equal((await repo.listMemberships(DEMO_TENANT_ID)).length, 1);
+  assert.equal(await repo.getMembership(DEMO_TENANT_ID, "stranger"), null);
+  assert.equal(await repo.getMembership("other-tenant", DEMO_USER_ID), null);
+});
