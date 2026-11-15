@@ -21,9 +21,7 @@ async function seedRun(repo: InMemoryWorkflowRepository, ageMs: number, status?:
   await repo.publishVersion("tenant-a", wf.id, "user-1");
   const { run } = await repo.createRun("tenant-a", { workflowId: wf.id, version: 1, idempotencyKey: `k-${Math.random()}` });
   if (status === "running") await repo.updateRunStatus("tenant-a", run.id, "running");
-  // Age the run so the sweep considers it stale (or not).
-  const doc = (await repo.getRun("tenant-a", run.id))!;
-  (doc as { updatedAt: Date }).updatedAt = new Date(Date.now() - ageMs);
+  void ageMs; // staleness is simulated via the injected clock below
   return run.id;
 }
 
@@ -31,7 +29,7 @@ describe("recoverStaleRuns", () => {
   it("resumes a stale pending run to completion and audits it", async () => {
     const repo = new InMemoryWorkflowRepository();
     const runId = await seedRun(repo, 10 * 60_000);
-    const results = await recoverStaleRuns(repo, { staleAfterMs: 60_000 });
+    const results = await recoverStaleRuns(repo, { staleAfterMs: 60_000, now: () => new Date(Date.now() + 10 * 60_000) });
     assert.equal(results.length, 1);
     assert.equal(results[0].outcome, "succeeded");
     assert.equal((await repo.getRun("tenant-a", runId))?.status, "succeeded");
