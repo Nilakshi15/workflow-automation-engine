@@ -30,3 +30,10 @@ SvelteKit 2 + Svelte 5 frontend. Owner: Nilakshi (Member 1).
 ## Checks
 
 `npm run check` (svelte-check) must report 0 errors/warnings before a PR.
+
+## Polling run status
+
+After starting a run, the frontend polls `GET /api/runs/:id` every
+2 seconds while the run is non-terminal and stops at `succeeded`,
+`failed`, `compensated`, or `cancelled`. The run detail page renders
+the step timeline in topological (execution) order with every attempt.

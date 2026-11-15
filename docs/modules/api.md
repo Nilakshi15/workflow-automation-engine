@@ -28,3 +28,32 @@ through `@workflow/data`; routes never build raw Mongo queries.
   enqueue `{ runId, tenantId }` in BullMQ (jobId = runId).
 - `server.ts` connects Mongo via `connectWorkflowRepository` and falls
   back to the in-memory repository (loud warning) when Mongo is down.
+
+## Publish a workflow
+
+Save the draft first, then `POST /api/workflows/:id/publish`. The
+server validates the full graph (schema + cycles + references); on
+success it creates an **immutable** version and returns `201` with the
+workflow and version number. Invalid graphs return `422` with
+per-issue `code`, `message`, and optional `nodeId`/`edgeId`.
+
+## Start a run (idempotency)
+
+`POST /api/workflows/:id/runs` requires an `Idempotency-Key` header.
+The API creates the run record in MongoDB first, then enqueues
+`{ runId, tenantId }`. A new key returns `202`; repeating a key returns
+`200` with the original run and never creates a duplicate. An
+unpublished workflow returns `409 workflow_not_published`.
+
+## Cancel a run
+
+`POST /api/runs/:id/cancel` sets `cancelRequested: true`; the worker
+finalizes the run to `cancelled` at the next safe point between steps.
+Cancelling a terminal run returns `409 run_not_cancellable`.
+
+## Error format
+
+Every non-2xx response uses the single contract §7 body:
+`{ code, message, errors? }` — for example `workflow_not_found`,
+`run_not_found`, `invalid_workflow_graph`, `forbidden`,
+`unauthenticated`. Cross-tenant resources return `404`, never `403`.

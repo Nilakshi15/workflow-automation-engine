@@ -24,3 +24,11 @@ types), reviewed by both sides of each seam.
 - Changing anything here is a contract change: PR needs review from the
   owners of both sides of the affected seam.
 - Rebuild after changes: `npm run build -w @workflow/shared`.
+
+## Step kinds
+
+`STEP_KINDS` is the closed list a workflow node `type` may use —
+`trigger`, `http_request`, `condition`, `wait`, `custom_task`. The
+worker maps each kind to a registered handler; unregistered kinds fail
+validation. Status enums for runs, steps, and attempts also live here
+as the single source of truth.

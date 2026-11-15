@@ -1,0 +1,3 @@
+# Paths excluded from the indocs index (one per line, prefix match).
+# Secrets are also blocked automatically by the scanner in
+# scripts/build-docs-index.mjs — this file is for non-secret exclusions.

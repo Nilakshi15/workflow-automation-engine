@@ -86,6 +86,23 @@ Nilakshi — frontend; Moulya — backend API; Ruthvik (geethudinoyt) —
 orchestration/worker (Member 3) and data & tenancy (Member 4); plus
 integration/DevOps and shared-types reviewers. → docs/ARCHITECTURE.md
 
+## How does documentation search and the AI assistant work?
+
+The docs site (indocs) indexes every document with a field-weighted
+BM25 algorithm (headings weigh most), phrase matching, and typo
+tolerance; the assistant answers from those chunks with citations, or
+refuses when nothing relevant exists. Docs refresh automatically from
+GitHub every 90 seconds. Each document also carries a trust score and
+the commit it came from. → docs/SEARCH_AND_AI.md
+
+## Can AI coding agents query these docs?
+
+Yes — `tools/indocs-mcp/server.mjs` is an MCP server exposing
+`search_docs`, `ask_docs`, `get_document`, `list_repos`, and
+`get_trust_score` over the same index. Add it with
+`claude mcp add indocs -- node tools/indocs-mcp/server.mjs`.
+→ docs/SEARCH_AND_AI.md
+
 ## How do I add documentation?
 
 Edit the relevant file under `docs/` (module docs in `docs/modules/`),

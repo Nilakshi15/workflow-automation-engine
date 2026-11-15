@@ -57,6 +57,7 @@ question instead of every document in the repo.
 - [SETUP.md](SETUP.md) — install, environment, running the stack
 - [TECHNICAL.md](TECHNICAL.md) — conventions shared by every module
 - [FAQ.md](FAQ.md) — questions people actually ask about this project
+- [SEARCH_AND_AI.md](SEARCH_AND_AI.md) — indocs search/AI design, trust scores, MCP, evaluation
 - [TEAM_PLAN.md](TEAM_PLAN.md) — four-week roadmap and collaboration rules
 - [../UPDATES.md](../UPDATES.md) — running change log
 - [../README.md](../README.md) — project overview

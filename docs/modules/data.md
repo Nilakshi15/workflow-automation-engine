@@ -143,3 +143,11 @@ Append-only record of significant actions (`workflow.published`,
   membership (Week 2, with Member 2) — **done:** API `authMode: "dev"`
   verifies `X-User-Id` membership via this repository (401/403), seeded
   by `seedDemoTenant`; real JWT auth is still a later replacement.
+
+## Crash recovery and duplicate delivery
+
+Execution is idempotent, so worker crashes and duplicate BullMQ
+deliveries are safe: each attempt is uniquely keyed by
+`runId + stepId + kind + attempt` (unique index), step states are
+persisted in MongoDB, and a resumed job skips steps already
+`succeeded` or `skipped` instead of re-executing them.

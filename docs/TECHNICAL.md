@@ -3,14 +3,14 @@
 Rules every module follows, from API Contract v1.1 and `docs/TEAM_PLAN.md`.
 Module-specific detail lives in [modules/](modules/).
 
-## Status enums (contract §6)
+## Run and step statuses (contract §6)
 
 Defined **once** in `packages/shared` and imported everywhere — never
 redeclared. Run: `pending, running, succeeded, failed, compensating,
 compensated, cancelled`. Step: `pending, running, succeeded, failed,
 compensated, skipped`. Attempt: `running, succeeded, failed`.
 
-## API conventions
+## API conventions and error format
 
 - Browser calls relative `/api/...`; SvelteKit forwards to the API.
 - IDs are opaque strings named `id` (Mongo `_id` never leaks).
