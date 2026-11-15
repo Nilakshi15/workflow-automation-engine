@@ -1,5 +1,5 @@
 # indocs — Workflow Automation Engine documentation index
-# Generated 2026-11-15T15:35:44.890Z from Nilakshi15/workflow-automation-engine@dev (1c3b478)
+# Generated 2026-11-15T15:40:05.179Z from Nilakshi15/workflow-automation-engine@dev (613bdca)
 # Agents: fetch a file's raw markdown from the repository, or query via the MCP server in tools/indocs-mcp/.
 
 - Workflow Automation Engine — README.md (trust 0.95, updated 2026-11-13T15:20:47+05:30)

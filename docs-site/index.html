@@ -274,7 +274,7 @@ header{z-index:50}
 <body>
 <div class="progress" id="progress"></div><div class="announce"><span class="announce-dot"></span><span class="announce-text">New — realtime docs from GitHub, BM25 search &amp; multi-provider AI chat</span><button id="announce-cta" type="button">Try the assistant →</button></div>
 <header>
-  <button id="menu-btn" class="icon-btn" aria-label="Open navigation">☰</button>
+  <button id="menu-btn" class="icon-btn" aria-label="Open navigation" aria-expanded="false">☰</button>
   <div class="brand" id="brand-home" title="Doxly home">
     <div class="brand-mark">in</div>
     <div><div class="brand-name">indocs</div><div class="brand-sub">Workflow Engine · Docs</div></div>
@@ -393,7 +393,18 @@ function bm25Search(query, topK = 8) {
     if (phrase.length > 3) { if (chunk.heading.toLowerCase().includes(phrase)) score += 6; else if (chunk.text.toLowerCase().includes(phrase)) score += 3; }
     return { chunk, score: score * prior(chunk.path) };
   }).filter(r => r.score > 0.5).sort((x, y) => y.score - x.score);
-  return scored.slice(0, topK);
+  // Prefer the branch being viewed, then collapse identical sections that
+  // exist on many branches into one result listing all of them.
+  const deduped = [];
+  const seen = new Map();
+  for (const r of scored) {
+    const boost = (r.chunk.branch || "dev") === VIEW_BRANCH ? 1.18 : 1.0;
+    const item = { chunk: r.chunk, score: r.score * boost };
+    const key = r.chunk.path + "|" + r.chunk.heading;
+    if (seen.has(key)) { const prev = deduped[seen.get(key)]; prev.branches.push(r.chunk.branch || "dev"); if (item.score > prev.score) { prev.chunk = item.chunk; prev.score = item.score; } }
+    else { item.branches = [r.chunk.branch || "dev"]; seen.set(key, deduped.length); deduped.push(item); }
+  }
+  return deduped.sort((a, b) => b.score - a.score).slice(0, topK);
 }
 
 /* ---------------- tiny markdown renderer ---------------- */
@@ -490,7 +501,7 @@ let CURRENT_PATH = null, DATA_SOURCE = "Snapshot";
 function showDoc(path, headingSlug = null, branch = null) {
   HOME_MODE = false; RT_README_ACTIVE = false; CURRENT_PATH = path;
   const doc = DOCS.find(d => d.path === path && branchOf(d) === (branch || VIEW_BRANCH)) || DOCS.find(d => d.path === path); if (!doc) return;
-  if (branch) VIEW_BRANCH = branchOf(doc);
+  if (branchOf(doc) !== VIEW_BRANCH) { VIEW_BRANCH = branchOf(doc); renderNav(); renderFaqChips(); }
   document.querySelectorAll("#doc-nav a").forEach(a => a.classList.toggle("active", a.dataset.path === path));
   const viewer = document.getElementById("viewer");
   const kind = path.startsWith("docs/modules/") ? "Module doc" : (path.startsWith("docs/") ? "Guide" : "Project doc");
@@ -518,7 +529,7 @@ function showFullResults(q) {
   const viewer = document.getElementById("viewer");
   const results = bm25Search(q, 12);
   viewer.innerHTML = `<article class="article"><h1>Results for “${esc(q)}”</h1><p style="color:var(--muted)">${results.length} matching section${results.length === 1 ? "" : "s"} · field-weighted BM25 · click to jump to the section</p>` + (results.length
-    ? results.map(r => `<div class="result" data-path="${r.chunk.path}" data-heading="${slugOf(r.chunk.heading)}" data-branch="${esc(r.chunk.branch || "dev")}"><span class="score">${r.score.toFixed(1)}</span><b>${highlight(r.chunk.heading, q)}</b> <span style="color:var(--faint);font-size:11.5px">${esc(r.chunk.branch || "dev")} · ${esc(r.chunk.path)}${r.chunk.trust ? ` · trust ${r.chunk.trust}` : ""}${r.chunk.commitSha ? ` · @${String(r.chunk.commitSha).slice(0,7)}` : ""}</span><p>${highlight(r.chunk.text.replace(/[#>*`]/g, "").slice(0, 240), q)}…</p></div>`).join("")
+    ? results.map(r => `<div class="result" data-path="${r.chunk.path}" data-heading="${slugOf(r.chunk.heading)}" data-branch="${esc(r.chunk.branch || "dev")}"><span class="score">${r.score.toFixed(1)}</span><b>${highlight(r.chunk.heading, q)}</b> <span style="color:var(--faint);font-size:11.5px">${esc(r.chunk.branch || "dev")}${r.branches && r.branches.length > 1 ? ` +${r.branches.length - 1} branches` : ""} · ${esc(r.chunk.path)}${r.chunk.trust ? ` · trust ${r.chunk.trust}` : ""}${r.chunk.commitSha ? ` · @${String(r.chunk.commitSha).slice(0,7)}` : ""}</span><p>${highlight(r.chunk.text.replace(/[#>*`]/g, "").slice(0, 240), q)}…</p></div>`).join("")
     : `<div class="empty-state"><b>No matches found.</b><br/>Try fewer or different keywords — e.g. <i>retries</i>, <i>tenant</i>, <i>publish</i>, <i>cancel</i>. (Search tolerates small typos automatically.)</div>`) + "</article>";
   viewer.querySelectorAll(".result").forEach(el => el.onclick = () => showDoc(el.dataset.path, el.dataset.heading, el.dataset.branch));
   window.scrollTo({ top: 0 });
@@ -529,7 +540,7 @@ function showPalette(q) {
   const results = bm25Search(q, 6); srItems = results;
   const div = document.createElement("div"); div.className = "search-results";
   div.innerHTML = (results.length
-    ? results.map((r, i) => `<div class="sr-item" data-i="${i}"><b>${highlight(r.chunk.heading, q)}</b><span>${esc(r.chunk.branch || "dev")} · ${esc(r.chunk.path)}</span><p>${highlight(r.chunk.text.replace(/[#>*`]/g, "").slice(0, 110), q)}…</p></div>`).join("")
+    ? results.map((r, i) => `<div class="sr-item" data-i="${i}"><b>${highlight(r.chunk.heading, q)}</b><span>${esc(r.chunk.branch || "dev")}${r.branches && r.branches.length > 1 ? ` +${r.branches.length - 1}` : ""} · ${esc(r.chunk.path)}</span><p>${highlight(r.chunk.text.replace(/[#>*`]/g, "").slice(0, 110), q)}…</p></div>`).join("")
     : `<div class="sr-item"><b>No matches</b><p>Try “retries”, “tenant”, “publish”…</p></div>`)
     + `<div class="sr-foot"><span>↑↓ navigate</span><span>↵ open</span><span>esc close</span></div>`;
   box.appendChild(div);
@@ -561,18 +572,19 @@ document.getElementById("brand-home").onclick = () => renderHome();
 document.getElementById("announce-cta").onclick = () => openAssistant();
 document.getElementById("chat-close").onclick = () => { document.getElementById("assistant-panel").classList.remove("open"); document.getElementById("scrim").classList.remove("on"); };
 document.getElementById("assistant-btn").onclick = () => openAssistant();
-document.getElementById("menu-btn").onclick = () => { document.querySelector("nav").classList.add("open"); document.getElementById("scrim").classList.add("on"); };
+document.getElementById("menu-btn").onclick = () => { document.querySelector("nav").classList.add("open"); document.getElementById("scrim").classList.add("on"); document.getElementById("menu-btn").setAttribute("aria-expanded", "true"); };
 document.getElementById("scrim").onclick = () => { document.querySelector("nav").classList.remove("open"); document.getElementById("assistant-panel").classList.remove("open"); document.getElementById("scrim").classList.remove("on"); };
 document.querySelectorAll("#doc-nav a").forEach(a => a.addEventListener("click", () => { document.querySelector("nav").classList.remove("open"); document.getElementById("scrim").classList.remove("on"); }));
 
 
 
 /* ---------------- Realtime README ---------------- */
-let RT_README_ACTIVE = false, RT_LAST = null;
+let RT_README_ACTIVE = false, RT_LAST = null, RT_HASH = null;
 async function fetchLiveReadme(branch) {
   const encoded = encodeURIComponent(branch).replace(/%2F/g, "/");
   const rawUrl = `https://raw.githubusercontent.com/${REPO}/${encoded}/README.md`;
-  const r = await fetch(rawUrl, { cache: "no-store" });
+  const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 9000);
+  let r; try { r = await fetch(rawUrl, { cache: "no-store", signal: ctrl.signal }); } finally { clearTimeout(timer); }
   if (!r.ok) throw new Error("raw " + r.status);
   const content = await r.text();
   let sha = "", date = "";
@@ -597,8 +609,10 @@ async function showRealtimeReadme() {
   };
   try {
     const live = await fetchLiveReadme(branch);
+    const changed = RT_HASH !== null && RT_HASH !== live.content.length + ":" + live.sha;
+    RT_HASH = live.content.length + ":" + live.sha;
     RT_LAST = new Date();
-    render(live.content, "🟢 Live from GitHub", `${live.sha ? "@" + live.sha.slice(0, 7) + " · " : ""}fetched ${RT_LAST.toLocaleTimeString()}`);
+    render(live.content, "🟢 Live from GitHub", `${live.sha ? "@" + live.sha.slice(0, 7) + " · " : ""}fetched ${RT_LAST.toLocaleTimeString()}${changed ? " · updated just now" : ""}`);
   } catch {
     if (snapshot) render(snapshot.content, "Snapshot fallback (repo private/offline)", `@${String(snapshot.commitSha || "").slice(0, 7)} · indexed copy`);
     else render("# README unavailable\n\nNo live or indexed README found for this branch.", "Unavailable", "");
@@ -701,7 +715,7 @@ function renderAc(q) {
     const faqs = faqMatches(q);
     box.innerHTML = `<div class="ac-results" id="ac-list" role="listbox">
       ${faqs.length ? `<div class="ac-label">Questions</div>` + faqs.map(f => `<button class="ac-item" data-ac="faq" data-q="${esc(f)}" type="button"><span class="ac-ico">?</span><span><b>${highlight(f, q)}</b><span>ask the assistant</span></span></button>`).join("") : ""}
-      ${results.length ? `<div class="ac-label">Documentation</div>` + results.map(r => `<button class="ac-item" data-ac="doc" data-path="${r.chunk.path}" data-heading="${slugOf(r.chunk.heading)}" data-branch="${esc(r.chunk.branch || "dev")}" type="button"><span class="ac-ico">▸</span><span><b>${highlight(r.chunk.heading, q)}</b> <span>${esc(r.chunk.branch || "dev")} · ${esc(r.chunk.path)}</span><p>${highlight(r.chunk.text.replace(/[#>*`]/g, "").slice(0, 100), q)}…</p></span></button>`).join("") : `<div class="ac-item"><span class="ac-ico">⌕</span><span><b>No matches</b><p>Try “retries”, “tenant”, “publish” — typos are OK.</p></span></div>`}
+      ${results.length ? `<div class="ac-label">Documentation</div>` + results.map(r => `<button class="ac-item" data-ac="doc" data-path="${r.chunk.path}" data-heading="${slugOf(r.chunk.heading)}" data-branch="${esc(r.chunk.branch || "dev")}" type="button"><span class="ac-ico">▸</span><span><b>${highlight(r.chunk.heading, q)}</b> <span>${esc(r.chunk.branch || "dev")}${r.branches && r.branches.length > 1 ? ` +${r.branches.length - 1}` : ""} · ${esc(r.chunk.path)}</span><p>${highlight(r.chunk.text.replace(/[#>*`]/g, "").slice(0, 100), q)}…</p></span></button>`).join("") : `<div class="ac-item"><span class="ac-ico">⌕</span><span><b>No matches</b><p>Try “retries”, “tenant”, “publish” — typos are OK.</p></span></div>`}
       <button class="ac-action" data-ac="all" type="button"><span class="ac-ico">⌕</span> See all results for “${esc(q)}”</button>
       <button class="ac-action" data-ac="ask" type="button"><span class="ac-ico">✦</span> Ask indocs: “${esc(q)}”</button>
     </div>`;
@@ -838,6 +852,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { document.getElementById("search").blur(); document.querySelector("nav").classList.remove("open"); document.getElementById("assistant-panel").classList.remove("open"); document.getElementById("scrim").classList.remove("on"); }
 });
 
+window.addEventListener("offline", () => { document.getElementById("data-status").textContent = "Offline — showing indexed snapshot"; });
+window.addEventListener("online", () => { loadRealtime(true); });
 window.addEventListener("scroll", () => { const h = document.documentElement; const max = h.scrollHeight - h.clientHeight; document.getElementById("progress").style.width = (max > 0 ? (h.scrollTop / max) * 100 : 0) + "%"; }, { passive: true });
 
 /* ---------------- init ---------------- */
