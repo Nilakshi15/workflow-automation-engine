@@ -35,6 +35,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # Fetch every branch so the index covers the whole repo
+      # (all branches at their head commits), not just this one.
+      - run: git fetch origin '+refs/heads/*:refs/remotes/origin/*' --tags || true
       # Rebuild the search/chat index from the current docs so the
       # published snapshot is never stale.
       - run: node scripts/build-docs-index.mjs
