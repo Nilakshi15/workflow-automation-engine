@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { COLLECTIONS, INDEX_SPECS } from "./mongo.js";
 
 /**
- * These tests pin the index contract from docs/DATA_MODEL.md without needing
+ * These tests pin the index contract from docs/modules/data.md without needing
  * a running MongoDB. The live behaviour (indexes actually created, unique
  * violations rejected) is covered by the same repository contract running
  * against a real database in integration testing with Docker Compose.

@@ -16,7 +16,7 @@ import type {
   WorkflowVersionDoc,
 } from "./types.js";
 
-/** Collection names from docs/DATA_MODEL.md. */
+/** Collection names from docs/modules/data.md. */
 export const COLLECTIONS = {
   organizations: "organizations",
   memberships: "memberships",

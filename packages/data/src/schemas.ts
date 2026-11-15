@@ -2,7 +2,7 @@ import { z } from "zod";
 import { workflowDefinitionSchema, RUN_STATUSES, STEP_STATUSES, ATTEMPT_STATUSES } from "@workflow/shared";
 
 /**
- * Zod schemas for the persisted documents in docs/DATA_MODEL.md (Member 4).
+ * Zod schemas for the persisted documents in docs/modules/data.md (Member 4).
  * The repository validates definitions with the shared graph contract on
  * writes; these schemas validate full documents on reads from MongoDB so a
  * corrupt or hand-edited document fails loudly instead of propagating.

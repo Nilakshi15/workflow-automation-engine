@@ -23,7 +23,7 @@ type RunJob = {
 
 async function start(): Promise<void> {
   // MongoDB is the source of truth; connect and create indexes before
-  // consuming any jobs (docs/DATA_MODEL.md).
+  // consuming any jobs (docs/modules/data.md).
   const { repository, close: closeMongo } = await connectWorkflowRepository(config.MONGODB_URI);
 
   const worker = new Worker<RunJob>(

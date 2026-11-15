@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Workflow Automation Engine — Docs</title>
+<style>
+  :root { --bg:#0f1220; --panel:#171a2e; --panel2:#1e2242; --text:#e8eaf6; --muted:#9aa3c7; --accent:#705cf5; --accent2:#1c9d61; --border:#2a2f52; --code:#12142a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:16px; padding:14px 22px; border-bottom:1px solid var(--border); background:var(--panel); position:sticky; top:0; z-index:5; flex-wrap:wrap; }
+  .brand { font-weight:800; font-size:17px; } .brand span { color:var(--accent); }
+  .searchbox { flex:1; min-width:240px; display:flex; gap:8px; }
+  input, select, textarea { background:var(--code); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:9px 11px; font-size:14px; }
+  input:focus, textarea:focus, select:focus { outline:2px solid var(--accent); }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:9px 14px; font-weight:700; cursor:pointer; }
+  button.secondary { background:var(--panel2); color:var(--text); border:1px solid var(--border); }
+  button:disabled { opacity:.55; cursor:wait; }
+  .layout { display:grid; grid-template-columns: 270px 1fr 380px; gap:0; min-height: calc(100vh - 57px); }
+  nav { border-right:1px solid var(--border); padding:16px; overflow:auto; background:var(--panel); }
+  nav h3 { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.08em; margin:18px 0 8px; }
+  nav a { display:block; color:var(--text); text-decoration:none; padding:7px 9px; border-radius:7px; font-size:13.5px; }
+  nav a:hover, nav a.active { background:var(--panel2); }
+  main { padding:26px 34px; overflow:auto; max-width: 980px; }
+  main h1 { font-size:28px; } main h2 { margin-top:28px; } main a { color:#a99aff; }
+  main code { background:var(--code); padding:1px 5px; border-radius:5px; font-size:.92em; }
+  main pre { background:var(--code); padding:14px; border-radius:10px; overflow:auto; }
+  main pre code { padding:0; background:transparent; }
+  main table { border-collapse:collapse; width:100%; margin:14px 0; font-size:13.5px; }
+  main th, main td { border:1px solid var(--border); padding:7px 9px; text-align:left; }
+  main blockquote { border-left:3px solid var(--accent); margin-left:0; padding-left:14px; color:var(--muted); }
+  aside { border-left:1px solid var(--border); background:var(--panel); display:flex; flex-direction:column; min-height:0; }
+  .chat-head { padding:14px 16px; border-bottom:1px solid var(--border); }
+  .chat-head h2 { margin:0 0 8px; font-size:15px; }
+  .chat-log { flex:1; overflow:auto; padding:14px 16px; display:flex; flex-direction:column; gap:10px; }
+  .msg { padding:10px 12px; border-radius:12px; font-size:13.5px; line-height:1.55; white-space:pre-wrap; word-break:break-word; }
+  .msg.user { background:var(--accent); align-self:flex-end; max-width:92%; }
+  .msg.bot { background:var(--panel2); align-self:flex-start; max-width:96%; }
+  .msg .src { display:block; margin-top:8px; color:var(--muted); font-size:11.5px; }
+  .chat-input { padding:12px; border-top:1px solid var(--border); display:flex; gap:8px; }
+  .chat-input textarea { flex:1; resize:none; height:44px; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; padding:0 16px 10px; }
+  .chip { font-size:11.5px; padding:5px 9px; border-radius:99px; background:var(--panel2); border:1px solid var(--border); color:var(--text); cursor:pointer; }
+  .settings { padding:0 16px 12px; display:grid; gap:7px; }
+  .settings label { font-size:11.5px; color:var(--muted); display:grid; gap:4px; }
+  .hidden { display:none !important; }
+  .status { font-size:12px; color:var(--muted); }
+  .result { border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin:10px 0; background:var(--panel); cursor:pointer; }
+  .result b { font-size:14px; } .result p { color:var(--muted); font-size:12.5px; margin:5px 0 0; }
+  @media (max-width: 1100px) { .layout { grid-template-columns: 220px 1fr; } aside { grid-column: 1 / -1; border-left:0; border-top:1px solid var(--border); min-height:480px; } }
+  @media (max-width: 720px) { .layout { grid-template-columns: 1fr; } nav { display:none; } main { padding:18px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Flow<span>Forge</span> Docs</div>
+  <div class="searchbox">
+    <input id="search" type="search" placeholder="Advanced search across all docs… (try: retries, tenant isolation, publish)" style="flex:1" />
+    <button id="refresh" class="secondary" title="Fetch the latest docs from GitHub">↻ Realtime</button>
+  </div>
+  <div class="status" id="data-status">Loading docs…</div>
+</header>
+
+<div class="layout">
+  <nav id="doc-nav"></nav>
+  <main id="viewer"></main>
+
+  <aside>
+    <div class="chat-head">
+      <h2>🤖 Ask about this project</h2>
+      <select id="chat-mode" style="width:100%">
+        <option value="algorithm">🧠 Algorithm mode (no API key — works offline)</option>
+        <option value="gemini">✨ Google AI Studio (Gemini API key)</option>
+        <option value="ollama">🦙 Ollama (local, localhost:11434)</option>
+        <option value="lmstudio">🎛️ LM Studio (local, localhost:1234)</option>
+        <option value="custom">🔌 Custom API (OpenAI-compatible)</option>
+      </select>
+    </div>
+    <div class="settings" id="chat-settings">
+      <label id="fld-key">API key <input id="cfg-key" type="password" placeholder="Paste your API key (stored only in this browser)" /></label>
+      <label id="fld-endpoint">Endpoint <input id="cfg-endpoint" placeholder="https://…/v1" /></label>
+      <label id="fld-model">Model <input id="cfg-model" placeholder="model name" /></label>
+    </div>
+    <div class="chips" id="faq-chips"></div>
+    <div class="chat-log" id="chat-log"></div>
+    <div class="chat-input">
+      <textarea id="chat-text" placeholder="Ask about retries, tenancy, publishing, the API…"></textarea>
+      <button id="chat-send">Ask</button>
+    </div>
+  </aside>
+</div>
+
+<script>
+"use strict";
+/* =====================================================================
+   Docs portal: realtime GitHub docs + BM25 search + multi-provider chat
+   - Data: embedded snapshot (docs-index.json) refreshed live from the
+     GitHub repo (Nilakshi15/workflow-automation-engine@dev) at runtime.
+   - Algorithm chat: BM25 retrieval over heading chunks, extractive
+     answer with citations. No key, no network, always available.
+   - LLM chat: Gemini (Google AI Studio key), Ollama, LM Studio, or any
+     OpenAI-compatible endpoint. Keys live only in localStorage.
+   ===================================================================== */
+const REPO = "Nilakshi15/workflow-automation-engine";
+const BRANCH = "dev";
+let DOCS = [];   // {path, title, content}
+let CHUNKS = []; // {path, heading, text}
+
+/* ---------------- tokenization + BM25 ---------------- */
+const STOP = new Set("a an the is are was were be been to of in on for with and or as at by from how what when where which who why do does did can could should would it its this that these those i you we they he she them his her our your their not no yes if then than into about".split(" "));
+const tokenize = (s) => (s.toLowerCase().match(/[a-z0-9_]+/g) || []).filter(w => w.length > 1 && !STOP.has(w));
+
+function buildBM25(chunks) {
+  const docs = chunks.map(c => tokenize(c.heading + " " + c.text));
+  const df = new Map();
+  docs.forEach(tokens => [...new Set(tokens)].forEach(t => df.set(t, (df.get(t) || 0) + 1)));
+  const avgdl = docs.reduce((a, t) => a + t.length, 0) / Math.max(docs.length, 1);
+  return { docs, df, avgdl, N: docs.length };
+}
+let BM = null;
+function bm25Search(query, topK = 8) {
+  if (!BM) BM = buildBM25(CHUNKS);
+  const q = [...new Set(tokenize(query))];
+  const k1 = 1.5, b = 0.75;
+  const scored = CHUNKS.map((chunk, i) => {
+    const tokens = BM.docs[i];
+    const freq = new Map(); tokens.forEach(t => freq.set(t, (freq.get(t) || 0) + 1));
+    let score = 0;
+    for (const term of q) {
+      const f = freq.get(term); if (!f) continue;
+      const idf = Math.log(1 + (BM.N - (BM.df.get(term) || 0) + 0.5) / ((BM.df.get(term) || 0) + 0.5));
+      score += idf * (f * (k1 + 1)) / (f + k1 * (1 - b + b * tokens.length / BM.avgdl));
+      if (chunk.heading.toLowerCase().includes(term)) score += 1.2; // heading boost
+    }
+    return { chunk, score };
+  }).filter(r => r.score > 0).sort((x, y) => y.score - x.score);
+  return scored.slice(0, topK);
+}
+
+/* ---------------- tiny markdown renderer ---------------- */
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+function mdToHtml(md) {
+  const lines = md.split("\n"); let html = "", i = 0;
+  const inline = (s) => esc(s)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="#" data-doclink="$2">$1</a>');
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.startsWith("```")) { let code = ""; i++; while (i < lines.length && !lines[i].startsWith("```")) code += lines[i++] + "\n"; i++; html += `<pre><code>${esc(code)}</code></pre>`; continue; }
+    if (/^#{1,6}\s/.test(line)) { const lvl = line.match(/^#+/)[0].length; html += `<h${lvl}>${inline(line.replace(/^#+\s+/, ""))}</h${lvl}>`; i++; continue; }
+    if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+      const cells = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map(c => inline(c.trim()));
+      let t = "<table><tr>" + cells(line).map(c => `<th>${c}</th>`).join("") + "</tr>"; i += 2;
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) { t += "<tr>" + cells(lines[i]).map(c => `<td>${c}</td>`).join("") + "</tr>"; i++; }
+      html += t + "</table>"; continue;
+    }
+    if (/^\s*[-*]\s+/.test(line)) { html += "<ul>"; while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) { html += `<li>${inline(lines[i].replace(/^\s*[-*]\s+/, ""))}</li>`; i++; } html += "</ul>"; continue; }
+    if (/^\s*\d+\.\s+/.test(line)) { html += "<ol>"; while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) { html += `<li>${inline(lines[i].replace(/^\s*\d+\.\s+/, ""))}</li>`; i++; } html += "</ol>"; continue; }
+    if (line.startsWith(">")) { html += `<blockquote>${inline(line.replace(/^>\s?/, ""))}</blockquote>`; i++; continue; }
+    if (line.trim() === "") { i++; continue; }
+    html += `<p>${inline(line)}</p>`; i++;
+  }
+  return html;
+}
+
+/* ---------------- loading docs: snapshot + realtime ---------------- */
+function chunkMarkdown(path, markdown) {
+  const chunks = []; const lines = markdown.split("\n");
+  let heading = (markdown.match(/^#\s+(.+)$/m) || [,""])[1] || path; let buf = [];
+  const flush = () => { const text = buf.join("\n").trim(); if (text.length >= 40) chunks.push({ path, heading, text: text.slice(0, 1600) }); buf = []; };
+  for (const line of lines) {
+    if (/^#{1,3}\s+/.test(line)) { flush(); heading = line.replace(/^#+\s+/, "").trim(); buf.push(line); }
+    else { buf.push(line); if (buf.join("\n").length > 1400) flush(); }
+  }
+  flush(); return chunks;
+}
+function setData(docs, source) {
+  DOCS = docs; CHUNKS = docs.flatMap(d => chunkMarkdown(d.path, d.content)); BM = null;
+  document.getElementById("data-status").textContent = `${source} · ${DOCS.length} docs · ${CHUNKS.length} chunks`;
+  renderNav(); renderFaqChips();
+  const faq = DOCS.find(d => d.path.endsWith("FAQ.md")) || DOCS[0];
+  if (faq) showDoc(faq.path);
+}
+async function loadSnapshot() {
+  const res = await fetch("docs-index.json");
+  const idx = await res.json();
+  setData(idx.docs, `Snapshot ${new Date(idx.generatedAt).toLocaleDateString()}`);
+}
+async function loadRealtime() {
+  const status = document.getElementById("data-status");
+  status.textContent = "Fetching live docs from GitHub…";
+  try {
+    const tree = await (await fetch(`https://api.github.com/repos/${REPO}/git/trees/${BRANCH}?recursive=1`)).json();
+    const paths = tree.tree.map(t => t.path).filter(p => p.endsWith(".md") && (p.startsWith("docs/") || p === "README.md" || p === "UPDATES.md"));
+    const docs = [];
+    for (const path of paths) {
+      const r = await fetch(`https://api.github.com/repos/${REPO}/contents/${path}?ref=${BRANCH}`, { headers: { Accept: "application/vnd.github.raw" } });
+      if (r.ok) { const content = await r.text(); docs.push({ path, title: (content.match(/^#\s+(.+)$/m) || [, path])[1], content }); }
+    }
+    if (docs.length) setData(docs, "🟢 Live from GitHub (dev)");
+    else throw new Error("empty");
+  } catch { status.textContent = "Live fetch unavailable (rate limit/offline) — using snapshot"; }
+}
+
+/* ---------------- navigation + viewer + search ---------------- */
+function renderNav() {
+  const groups = { "Main docs": [], "Modules": [], "Project": [] };
+  for (const d of DOCS) {
+    if (d.path.startsWith("docs/modules/")) groups["Modules"].push(d);
+    else if (d.path.startsWith("docs/")) groups["Main docs"].push(d);
+    else groups["Project"].push(d);
+  }
+  document.getElementById("doc-nav").innerHTML = Object.entries(groups).map(([name, items]) =>
+    `<h3>${name}</h3>` + items.map(d => `<a href="#" data-path="${d.path}">${esc(d.title)}</a>`).join("")
+  ).join("");
+  document.querySelectorAll("#doc-nav a").forEach(a => a.onclick = (e) => { e.preventDefault(); showDoc(a.dataset.path); });
+}
+function showDoc(path) {
+  const doc = DOCS.find(d => d.path === path); if (!doc) return;
+  document.querySelectorAll("#doc-nav a").forEach(a => a.classList.toggle("active", a.dataset.path === path));
+  const viewer = document.getElementById("viewer");
+  viewer.innerHTML = mdToHtml(doc.content);
+  viewer.querySelectorAll("[data-doclink]").forEach(a => a.onclick = (e) => {
+    e.preventDefault();
+    const target = DOCS.find(d => d.path.endsWith(a.dataset.doclink.split("/").pop()));
+    if (target) showDoc(target.path);
+  });
+  viewer.scrollTop = 0;
+}
+document.getElementById("search").addEventListener("input", (e) => {
+  const q = e.target.value.trim();
+  const viewer = document.getElementById("viewer");
+  if (q.length < 2) return;
+  const results = bm25Search(q, 10);
+  viewer.innerHTML = `<h1>Search: ${esc(q)}</h1>` + (results.length
+    ? results.map(r => `<div class="result" data-path="${r.chunk.path}"><b>${esc(r.chunk.heading)}</b> <span class="status">${esc(r.chunk.path)}</span><p>${esc(r.chunk.text.replace(/[#>*`]/g, "").slice(0, 220))}…</p></div>`).join("")
+    : "<p>No matches. Try different keywords.</p>");
+  viewer.querySelectorAll(".result").forEach(el => el.onclick = () => showDoc(el.dataset.path));
+});
+document.getElementById("refresh").onclick = loadRealtime;
+
+/* ---------------- FAQ chips ---------------- */
+function renderFaqChips() {
+  const faq = DOCS.find(d => d.path.endsWith("FAQ.md"));
+  const box = document.getElementById("faq-chips");
+  if (!faq) { box.innerHTML = ""; return; }
+  const questions = [...faq.content.matchAll(/^##\s+(.+\?)\s*$/gm)].map(m => m[1]);
+  box.innerHTML = questions.map(q => `<button class="chip">${esc(q)}</button>`).join("");
+  box.querySelectorAll(".chip").forEach(c => c.onclick = () => { document.getElementById("chat-text").value = c.textContent; sendChat(); });
+}
+
+/* ---------------- chatbot ---------------- */
+const $ = (id) => document.getElementById(id);
+const settings = JSON.parse(localStorage.getItem("docsChatSettings") || "{}");
+function saveSettings() {
+  settings.mode = $("chat-mode").value; settings.key = $("cfg-key").value;
+  settings.endpoint = $("cfg-endpoint").value; settings.model = $("cfg-model").value;
+  localStorage.setItem("docsChatSettings", JSON.stringify(settings));
+}
+function syncSettingsUI() {
+  const mode = $("chat-mode").value;
+  $("fld-key").classList.toggle("hidden", !(mode === "gemini" || mode === "custom"));
+  $("fld-endpoint").classList.toggle("hidden", !(mode === "custom"));
+  $("fld-model").classList.toggle("hidden", mode === "algorithm");
+  if (mode === "ollama") $("cfg-model").placeholder = "llama3.1 (default)";
+  if (mode === "lmstudio") $("cfg-model").placeholder = "local-model (default)";
+  if (mode === "gemini") $("cfg-model").placeholder = "gemini-2.0-flash (default)";
+}
+["chat-mode", "cfg-key", "cfg-endpoint", "cfg-model"].forEach(id => $(id).addEventListener("change", () => { saveSettings(); syncSettingsUI(); }));
+
+function addMsg(text, who, sources) {
+  const div = document.createElement("div");
+  div.className = "msg " + who; div.textContent = text;
+  if (sources?.length) { const s = document.createElement("span"); s.className = "src"; s.textContent = "Sources: " + sources.join(" · "); div.appendChild(s); }
+  $("chat-log").appendChild(div); div.scrollIntoView({ behavior: "smooth" });
+  return div;
+}
+function contextFor(query) {
+  const top = bm25Search(query, 5);
+  return { text: top.map(r => `### ${r.chunk.heading} (${r.chunk.path})\n${r.chunk.text}`).join("\n\n"), sources: [...new Set(top.map(r => r.chunk.path))] };
+}
+function algorithmicAnswer(query) {
+  const top = bm25Search(query, 4);
+  if (!top.length) return { text: "I couldn't find that in the docs. Try keywords like “retries”, “tenant”, “publish”, or pick a suggested question above.", sources: [] };
+  const parts = top.map(r => r.chunk.text.replace(/^#+\s+.*$/m, "").trim().slice(0, 700));
+  return { text: parts.join("\n\n— — —\n\n"), sources: [...new Set(top.map(r => `${r.chunk.path} › ${r.chunk.heading}`))] };
+}
+async function llmAnswer(query, ctx) {
+  const mode = $("chat-mode").value, key = $("cfg-key").value.trim(), model = $("cfg-model").value.trim(), endpoint = $("cfg-endpoint").value.trim();
+  const system = "You answer questions about the Workflow Automation Engine project using ONLY the provided documentation context. Be concise, concrete, and cite file paths when useful. If the context does not cover it, say so.";
+  const prompt = `${system}\n\nDocumentation context:\n${ctx.text}\n\nUser question: ${query}`;
+  if (mode === "gemini") {
+    if (!key) throw new Error("Add your Google AI Studio API key in the settings above.");
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model || "gemini-2.0-flash"}:generateContent?key=${encodeURIComponent(key)}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data?.error?.message || "Gemini request failed.");
+    return data.candidates?.[0]?.content?.parts?.map(p => p.text).join("") || "No response from Gemini.";
+  }
+  if (mode === "ollama") {
+    const r = await fetch("http://localhost:11434/api/chat", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: model || "llama3.1", stream: false, messages: [{ role: "user", content: prompt }] }),
+    });
+    if (!r.ok) throw new Error("Ollama not reachable at localhost:11434. Start it with: ollama serve");
+    return (await r.json()).message?.content || "No response from Ollama.";
+  }
+  // lmstudio + custom: OpenAI-compatible
+  const base = mode === "lmstudio" ? "http://localhost:1234/v1" : endpoint.replace(/\/$/, "");
+  if (!base) throw new Error("Set the API endpoint in the settings above.");
+  const r = await fetch(`${base}/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+    body: JSON.stringify({ model: model || "local-model", messages: [{ role: "user", content: prompt }] }),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data?.error?.message || `API request failed (${r.status}). Is the server running?`);
+  return data.choices?.[0]?.message?.content || "No response from the API.";
+}
+async function sendChat() {
+  const input = $("chat-text"); const query = input.value.trim(); if (!query) return;
+  input.value = ""; addMsg(query, "user");
+  const mode = $("chat-mode").value;
+  const pending = addMsg(mode === "algorithm" ? "Searching the docs…" : "Thinking…", "bot");
+  try {
+    if (mode === "algorithm") {
+      const { text, sources } = algorithmicAnswer(query);
+      pending.textContent = text;
+      if (sources.length) { const s = document.createElement("span"); s.className = "src"; s.textContent = "Sources: " + sources.join(" · "); pending.appendChild(s); }
+    } else {
+      const ctx = contextFor(query);
+      pending.textContent = await llmAnswer(query, ctx);
+      const s = document.createElement("span"); s.className = "src"; s.textContent = "Grounded in: " + ctx.sources.join(" · "); pending.appendChild(s);
+    }
+  } catch (error) {
+    pending.textContent = "⚠️ " + (error instanceof Error ? error.message : String(error)) + "\n\nTip: Algorithm mode always works without any key or server.";
+  }
+}
+$("chat-send").onclick = sendChat;
+$("chat-text").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); } });
+
+/* ---------------- init ---------------- */
+(function init() {
+  if (settings.mode) $("chat-mode").value = settings.mode;
+  if (settings.key) $("cfg-key").value = settings.key;
+  if (settings.endpoint) $("cfg-endpoint").value = settings.endpoint;
+  if (settings.model) $("cfg-model").value = settings.model;
+  syncSettingsUI();
+  addMsg("Hi! I answer from this project's documentation. Pick a suggested question, search above, or ask me anything about how the engine works. Algorithm mode needs no API key.", "bot");
+  loadSnapshot().then(() => loadRealtime()).catch(() => { document.getElementById("data-status").textContent = "Could not load docs index"; });
+})();
+</script>
+</body>
+</html>

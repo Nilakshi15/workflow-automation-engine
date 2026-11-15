@@ -16,7 +16,7 @@ exponential backoff, and reverse-order compensation when a step fails.
 > (topological order, condition branching, retries with persisted attempts,
 > cooperative cancellation, reverse-order compensation, idempotent resume),
 > following API Contract v1.1. Details in
-> [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md) and [`UPDATES.md`](UPDATES.md).
+> [`docs/modules/worker.md`](docs/modules/worker.md) and [`UPDATES.md`](UPDATES.md).
 
 ## What we have done now (2026-11-12)
 
@@ -32,7 +32,7 @@ PRs #1 and #2 and merged into `dev`:
   `compensate()` stubs for saga undo.
 - Bounded exponential backoff (`backoff.ts`: 1s -> 2s, capped at 30s)
   wired into the worker's retry logging.
-- Design notes in [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md).
+- Design notes in [`docs/modules/worker.md`](docs/modules/worker.md).
 
 **Data & tenancy — `packages/data` (`@workflow/data`)**
 - Zod document schemas and types for organizations, memberships,
@@ -43,7 +43,7 @@ PRs #1 and #2 and merged into `dev`:
   attempts are keyed by `runId + stepId + attempt`.
 - In-memory implementation (tests, Docker-free development) and a MongoDB
   implementation with tenant-first and unique indexes
-  (`ensureIndexes`). Data model in [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md).
+  (`ensureIndexes`). Data model in [`docs/modules/data.md`](docs/modules/data.md).
 
 **Verification:** `npm run build` passes for every workspace, `npm test`
 passes 35/35 (data 10, shared 5, API 4, worker 16), and `npm run check`
@@ -67,6 +67,16 @@ passes 35/35 (data 10, shared 5, API 4, worker 16), and `npm run check`
 **Still to do (next):** tenant membership verification + real auth
 (replacing the `X-Tenant-Id` dev stand-in, D4), frontend run/publish UI,
 and live-Mongo/Redis integration tests under Docker Compose.
+
+## Documentation
+
+Full docs live in [`docs/`](docs/ARCHITECTURE.md) — start with
+`docs/ARCHITECTURE.md` (map), `docs/SETUP.md` (running), `docs/TECHNICAL.md`
+(conventions), `docs/FAQ.md`, and per-owner files in `docs/modules/`.
+A searchable docs website with an AI chatbot (algorithm mode with no API
+key, plus Gemini/Ollama/LM Studio options) is in `docs-site/` and
+publishes via GitHub Pages (`node scripts/build-docs-index.mjs` rebuilds
+its index).
 
 ## Problem statement
 
@@ -97,7 +107,7 @@ This project makes the process explicit and recoverable:
 | Retry policy: bounded exponential backoff, 1s -> 2s capped at 30s (`apps/worker/src/backoff.ts`) | Implemented |
 | Health endpoints (`/health/live`, `/health/ready`) | Implemented |
 | MongoDB and Redis via Docker Compose (single-node replica set) | Implemented |
-| MongoDB data model and tenant-isolation design ([`docs/DATA_MODEL.md`](docs/DATA_MODEL.md)) | Implemented (`@workflow/data`) |
+| MongoDB data model and tenant-isolation design ([`docs/modules/data.md`](docs/modules/data.md)) | Implemented (`@workflow/data`) |
 | Tenant-scoped repository: draft save, immutable publish, idempotent runs and attempts | Implemented (`@workflow/data`; API wiring Week 2) |
 | Draft saving and immutable published versions | Repository implemented; API routes planned (Week 2) |
 | Organization/tenant model with tenant-scoped queries | Repository implemented; auth/middleware planned (Weeks 1-2) |
@@ -166,9 +176,12 @@ workflow-automation-engine/
 │   ├── data/                   # Tenant-scoped persistence: schemas, indexes, repository (@workflow/data)
 │   └── config/                 # tsconfig base, environment loading (@workflow/config)
 ├── docs/
+│   ├── ARCHITECTURE.md         # System map + links to module docs
+│   ├── SETUP.md                # Install, env, running the stack
+│   ├── TECHNICAL.md            # Shared conventions (contract, statuses, errors)
+│   ├── FAQ.md                  # Common questions (also powers the docs chatbot)
 │   ├── TEAM_PLAN.md            # Team plan, roadmap, and collaboration workflow
-│   ├── ORCHESTRATION.md        # State machines, handlers, retry/backoff design
-│   └── DATA_MODEL.md           # MongoDB collections, indexes, tenant isolation
+│   └── modules/                # Per-owner docs: shared, worker, data, api, web
 ├── docker-compose.yml          # MongoDB (replica set), Redis
 ├── .env.example
 ├── CONTRIBUTING.md

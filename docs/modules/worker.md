@@ -73,7 +73,7 @@ compensate") for every failed job. When the API starts enqueueing jobs
 
 Delivery is at-least-once, so a job may run twice. Every attempt is keyed by
 `runId + stepId + attempt` (see `StepContext` in `handlers.ts`); the
-persistence layer stores that key as unique (see `docs/DATA_MODEL.md`) so a
+persistence layer stores that key as unique (see `docs/modules/data.md`) so a
 duplicate delivery updates the same attempt instead of duplicating work.
 
 ## Run-level execution (API Contract v1.1 Section 5.2)

@@ -233,7 +233,7 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
   ): Promise<StepAttemptDoc | null> {
     const run = this.runs.get(this.key(tenantId, runId));
     if (!run) return null;
-    // Idempotency key from docs/DATA_MODEL.md: runId + stepId + kind + attempt.
+    // Idempotency key from docs/modules/data.md: runId + stepId + kind + attempt.
     const attemptKey = `${runId}:${stepId}:${patch.kind}:${attempt}`;
     const now = new Date();
     const existing = this.attempts.get(attemptKey);
