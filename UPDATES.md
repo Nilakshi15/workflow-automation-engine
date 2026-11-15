@@ -5,6 +5,18 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-15 — Member 1 (frontend) completion, stacked on PR #8
+
+Branch: `feat/member1-frontend-complete` (base: `integrate/nika-frontend`)
+
+- Added `apps/web/src/lib/run-status.ts` (terminal statuses, polling
+  decision, labels/tones, durations) and refactored run detail to use
+  it; added the frontend's first test suite (vitest, 7 tests).
+- Accessibility: skip-to-content link, `<main>` landmark, labelled
+  canvas region.
+- `apps/web/README.md`: Member 1 quickstart (run commands, page map,
+  key files, checks). Member 1 task checklist: docs/INTEGRATION.md.
+
 ## 2026-11-14 — Integrated Nilakshi's frontend branch into dev (integration)
 
 - Merged `feature/frontend-developer` (Nilakshi) via

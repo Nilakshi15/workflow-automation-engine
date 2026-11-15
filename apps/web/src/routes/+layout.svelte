@@ -10,10 +10,13 @@
   <title>FlowForge | Workflow Automation Engine</title>
 </svelte:head>
 
+<a class="skip-link" href="#main-content">Skip to content</a>
 <div class="app-layout">
   <Sidebar />
   <div class="main-content">
     <TopBar />
-    {@render children()}
+    <main id="main-content">
+      {@render children()}
+    </main>
   </div>
 </div>

@@ -35,7 +35,7 @@
   const execOrder = $derived(editor.executionOrder);
 </script>
 
-<div class="canvas-panel">
+<div class="canvas-panel" role="region" aria-label="Workflow canvas. Drag steps to arrange, click a step to configure it, press Backspace to delete the selected step.">
   <!-- Canvas Sub-header / Execution order indicator -->
   <div class="canvas-topbar">
     <div class="canvas-metrics">

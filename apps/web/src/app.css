@@ -1075,3 +1075,19 @@
     color: #c2410c;
   }
 }
+
+/* Accessibility: visible-on-focus skip link (Member 1 polish) */
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  background: var(--accent-primary, #c2185b);
+  color: #fff;
+  padding: 10px 16px;
+  border-radius: 0 0 8px 0;
+  font-weight: 600;
+}
+.skip-link:focus {
+  left: 0;
+}

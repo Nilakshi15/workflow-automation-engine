@@ -2,6 +2,7 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/stores";
   import { cancelRun, getRun, startWorkflowRun, type RunDetail } from "$lib/api";
+  import { isTerminalRun, shouldPollRun } from "$lib/run-status";
   import Toast from "$lib/components/Toast.svelte";
   import { onDestroy, onMount } from "svelte";
 
@@ -14,7 +15,6 @@
   let toastType = $state<"success" | "error" | "info">("info");
   let pollTimer: ReturnType<typeof setInterval> | null = null;
 
-  const TERMINAL_STATUSES = new Set(["succeeded", "failed", "compensated", "cancelled"]);
 
   async function fetchRunDetail() {
     if (!runId) return;
@@ -22,7 +22,7 @@
       const data = await getRun(runId);
       run = data;
 
-      if (TERMINAL_STATUSES.has(data.status)) {
+      if (isTerminalRun(data.status)) {
         stopPolling();
       }
     } catch (err) {
@@ -160,7 +160,7 @@
         </div>
 
         <div style="display: flex; gap: 8px;">
-          {#if !TERMINAL_STATUSES.has(run.status) && !run.cancelRequested}
+          {#if shouldPollRun(run.status) && !run.cancelRequested}
             <button class="btn btn-danger btn-sm" onclick={handleCancel}>
               Cancel Execution
             </button>
@@ -184,7 +184,7 @@
     </div>
 
     <!-- Live execution polling indicator -->
-    {#if !TERMINAL_STATUSES.has(run.status)}
+    {#if shouldPollRun(run.status)}
       <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 16px; font-size: 11px; color: var(--accent-primary);">
         <span class="save-dot saving"></span>
         <span>Execution in progress · Polling live updates every 2s</span>

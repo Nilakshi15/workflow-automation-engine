@@ -67,3 +67,24 @@ code is unchanged by this integration.
 - Live end-to-end run with Docker Compose (Mongo + Redis + worker + web).
 - Nilakshi confirms the integrated UI behaviour; any UI fixes go on her
   next feature branch off the new `dev`.
+
+## Member 1 (frontend) completion — stacked on this integration
+
+Branch `feat/member1-frontend-complete` (PR to be opened against this
+branch so Nilakshi reviews everything in one place):
+
+| Member 1 task (TEAM_PLAN) | Status after this branch |
+|---|---|
+| App shell + navigation | Already done (Nilakshi's UI, PR #8) |
+| Node config panel per step kind | Already done (`NodeInspector`) |
+| Draft save + publish UI | Already done |
+| Validation per-node highlighting | Already done (issues by `nodeId`) |
+| Run controls + cancel | Already done |
+| Live polling 2s until terminal | Hardened: shared `src/lib/run-status.ts` (`shouldPollRun`) now used by run detail |
+| Execution timeline | Already done |
+| Loading/error/empty + run history filters | Already done |
+| Accessibility | Added: skip-to-content link, `<main>` landmark, labelled canvas region |
+| Member 1-owned tests | **Added**: vitest suite `src/lib/run-status.test.ts` (7 tests: terminal set, polling, labels/tones, durations); `npm run test -w @workflow/web` |
+
+Owner quickstart lives in `apps/web/README.md` (page map, key files,
+checks). Nothing on Nilakshi's own branch was modified.
