@@ -477,16 +477,18 @@ function renderNav() {
     else if (d.path.startsWith("docs/")) groups["Main docs"].push(d);
     else groups["Project"].push(d);
   }
-  document.getElementById("doc-nav").innerHTML = `<div class="nav-label">Branch</div><select id="branch-filter" style="width:100%;margin:0 0 6px">${branches.map(b => `<option value="${esc(b)}" ${b === VIEW_BRANCH ? "selected" : ""}>${esc(b)} (${DOCS.filter(d => branchOf(d) === b).length} docs)</option>`).join("")}</select>` + Object.entries(groups).map(([name, items]) =>
+  document.getElementById("doc-nav").innerHTML = `<div class="nav-label">Live</div><a href="#" id="nav-readme"><span style="color:var(--green)">●</span> Realtime README</a>` + `<div class="nav-label">Branch</div><select id="branch-filter" style="width:100%;margin:0 0 6px">${branches.map(b => `<option value="${esc(b)}" ${b === VIEW_BRANCH ? "selected" : ""}>${esc(b)} (${DOCS.filter(d => branchOf(d) === b).length} docs)</option>`).join("")}</select>` + Object.entries(groups).map(([name, items]) =>
     `<div class="nav-label">${name}</div>` + items.map(d => `<a href="#" data-path="${d.path}">${esc(d.title)}</a>`).join("")
   ).join("") + `<div class="nav-foot"><b>indocs tip</b><br/>Press <b>Ctrl K</b> to search. Answers in the assistant cite their source files.</div>`;
   document.querySelectorAll("#doc-nav a").forEach(a => a.onclick = (e) => { e.preventDefault(); showDoc(a.dataset.path); document.querySelector("nav").classList.remove("open"); document.getElementById("scrim").classList.remove("on"); });
+  const nr = document.getElementById("nav-readme");
+  if (nr) nr.onclick = (e) => { e.preventDefault(); showRealtimeReadme(); document.querySelector("nav").classList.remove("open"); document.getElementById("scrim").classList.remove("on"); };
   const bf = document.getElementById("branch-filter");
-  if (bf) bf.onchange = () => { VIEW_BRANCH = bf.value; CURRENT_PATH = null; renderNav(); renderFaqChips(); renderHome(); };
+  if (bf) bf.onchange = () => { const wasRt = RT_README_ACTIVE; VIEW_BRANCH = bf.value; CURRENT_PATH = null; renderNav(); renderFaqChips(); if (wasRt) showRealtimeReadme(); else renderHome(); };
 }
 let CURRENT_PATH = null, DATA_SOURCE = "Snapshot";
 function showDoc(path, headingSlug = null, branch = null) {
-  HOME_MODE = false; CURRENT_PATH = path;
+  HOME_MODE = false; RT_README_ACTIVE = false; CURRENT_PATH = path;
   const doc = DOCS.find(d => d.path === path && branchOf(d) === (branch || VIEW_BRANCH)) || DOCS.find(d => d.path === path); if (!doc) return;
   if (branch) VIEW_BRANCH = branchOf(doc);
   document.querySelectorAll("#doc-nav a").forEach(a => a.classList.toggle("active", a.dataset.path === path));
@@ -564,11 +566,51 @@ document.getElementById("scrim").onclick = () => { document.querySelector("nav")
 document.querySelectorAll("#doc-nav a").forEach(a => a.addEventListener("click", () => { document.querySelector("nav").classList.remove("open"); document.getElementById("scrim").classList.remove("on"); }));
 
 
-/* ---------------- Doxly home dashboard ---------------- */
+
+/* ---------------- Realtime README ---------------- */
+let RT_README_ACTIVE = false, RT_LAST = null;
+async function fetchLiveReadme(branch) {
+  const encoded = encodeURIComponent(branch).replace(/%2F/g, "/");
+  const rawUrl = `https://raw.githubusercontent.com/${REPO}/${encoded}/README.md`;
+  const r = await fetch(rawUrl, { cache: "no-store" });
+  if (!r.ok) throw new Error("raw " + r.status);
+  const content = await r.text();
+  let sha = "", date = "";
+  try {
+    const c = await (await fetch(`https://api.github.com/repos/${REPO}/commits?path=README.md&sha=${encodeURIComponent(branch)}&per_page=1`, { cache: "no-store" })).json();
+    if (Array.isArray(c) && c[0]) { sha = c[0].sha; date = c[0].commit?.committer?.date || ""; }
+  } catch {}
+  return { content, sha, date };
+}
+async function showRealtimeReadme() {
+  HOME_MODE = false; RT_README_ACTIVE = true;
+  const branch = VIEW_BRANCH;
+  const viewer = document.getElementById("viewer");
+  const snapshot = DOCS.find(d => d.path === "README.md" && branchOf(d) === branch) || DOCS.find(d => d.path === "README.md");
+  viewer.innerHTML = `<div class="doc-meta"><span class="doc-path">README.md</span><span class="pill pill-module">${esc(branch)}</span><span class="pill pill-live" id="rt-badge">Fetching live…</span></div><article class="article"><p style="color:var(--muted)">Loading the live README from GitHub…</p></article>`;
+  window.scrollTo({ top: 0 });
+  const render = (content, badge, meta) => {
+    if (!RT_README_ACTIVE) return;
+    viewer.innerHTML = `<div class="doc-meta"><span class="doc-path">README.md</span><span class="pill pill-module">${esc(branch)}</span><span class="pill pill-live" id="rt-badge">${badge}</span>${meta ? `<span class="pill pill-guide">${meta}</span>` : ""}<button class="btn" id="rt-refresh" type="button" style="height:30px;padding:0 12px;font-size:12px;margin-left:auto">↻ Refresh now</button></div><article class="article">` + mdToHtml(content) + "</article>";
+    viewer.querySelectorAll("pre").forEach(pre => { const btn = document.createElement("button"); btn.className = "copy-btn"; btn.textContent = "Copy"; btn.onclick = async () => { try { await navigator.clipboard.writeText(pre.innerText.replace(/Copy$/, "").trim()); btn.textContent = "Copied ✓"; } catch { btn.textContent = "Select + Ctrl C"; } setTimeout(() => btn.textContent = "Copy", 1600); }; pre.appendChild(btn); });
+    document.getElementById("rt-refresh").onclick = () => showRealtimeReadme();
+  };
+  try {
+    const live = await fetchLiveReadme(branch);
+    RT_LAST = new Date();
+    render(live.content, "🟢 Live from GitHub", `${live.sha ? "@" + live.sha.slice(0, 7) + " · " : ""}fetched ${RT_LAST.toLocaleTimeString()}`);
+  } catch {
+    if (snapshot) render(snapshot.content, "Snapshot fallback (repo private/offline)", `@${String(snapshot.commitSha || "").slice(0, 7)} · indexed copy`);
+    else render("# README unavailable\n\nNo live or indexed README found for this branch.", "Unavailable", "");
+  }
+}
+setInterval(() => { if (RT_README_ACTIVE && !document.hidden) showRealtimeReadme(); }, 60000);
+
+/* ---------------- indocs home dashboard ---------------- */
 let HOME_MODE = true;
 let DEMO_TIMER = null;
 function renderHome() {
-  HOME_MODE = true; CURRENT_PATH = null; clearInterval(DEMO_TIMER);
+  HOME_MODE = true; RT_README_ACTIVE = false; CURRENT_PATH = null; clearInterval(DEMO_TIMER);
   document.querySelectorAll("#doc-nav a").forEach(a => a.classList.remove("active"));
   const featured = [
     ["docs/ARCHITECTURE.md","◈","Architecture","System map, design rules, and where every module lives."],
@@ -589,6 +631,7 @@ function renderHome() {
       <div class="hero-ctas">
         <button class="btn btn-pink" id="home-ask" type="button" style="height:42px;padding:0 20px">✦ Ask indocs</button>
         <button class="btn" id="home-browse" type="button" style="height:42px;padding:0 20px">Browse architecture →</button>
+        <button class="btn" id="home-readme" type="button" style="height:42px;padding:0 20px">📡 Realtime README</button>
       </div>
       <div class="home-search-meta"><span><b>${branchDocs().length}</b> documents on ${esc(VIEW_BRANCH)}</span><span><b>${new Set(DOCS.map(branchOf)).size}</b> branches</span><span><b>${CHUNKS.length}</b> sections (all branches)</span><span><b>Auto-updates</b> every 90s</span></div>
     </section>
@@ -616,6 +659,7 @@ function renderHome() {
   viewer.querySelectorAll("[data-pop]").forEach(b => b.onclick = () => { homeInput.value = b.dataset.pop; renderAc(b.dataset.pop); homeInput.focus(); });
   document.getElementById("home-ask").onclick = () => openAssistant();
   document.getElementById("home-browse").onclick = () => showDoc("docs/ARCHITECTURE.md");
+  document.getElementById("home-readme").onclick = () => showRealtimeReadme();
   viewer.querySelectorAll("[data-home-doc]").forEach(el => el.onclick = () => showDoc(el.dataset.homeDoc));
 
   // scroll reveal
