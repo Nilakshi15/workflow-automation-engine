@@ -115,3 +115,13 @@ steps do not cause false stalled-job redeliveries.
   jobs (Member 2, Week 3) — until then runs can be created through
   `@workflow/data` and enqueued manually.
 - Live-Mongo/Redis integration tests under Docker Compose.
+
+## Recovery and audit
+
+- Restart recovery: `apps/worker/src/recovery.ts` sweeps stale runs on startup
+  (`listStaleRuns`, 60s threshold) and resumes them idempotently; every
+  recovery and terminal outcome is written to the audit trail.
+- Audit events: API (`workflow.published`, `run.started`,
+  `run.cancel_requested`) and worker (`run.execution_*`, `run.succeeded`,
+  `run.compensated`, `run.failed`, `run.cancelled`) via
+  `recordAuditEvent` in `@workflow/data` (best-effort, never blocking).

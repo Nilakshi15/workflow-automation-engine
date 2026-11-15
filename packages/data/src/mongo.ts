@@ -343,6 +343,13 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     return docs.map((d) => fromStored<StepStateDoc>(d as never)).filter((d) => d !== null);
   }
 
+  async listStaleRuns(before: Date): Promise<RunDoc[]> {
+    const docs = await this.runs()
+      .find({ status: { $in: ["pending", "running", "compensating"] }, updatedAt: { $lt: before } })
+      .toArray();
+    return docs.map((d) => fromStored<RunDoc>(d as never)).filter((d) => d !== null);
+  }
+
   async recordAuditEvent(
     tenantId: string,
     event: { actorId: string; type: string; subjectId: string; payload?: Record<string, unknown> },
