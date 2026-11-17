@@ -179,3 +179,39 @@ test("dev auth mode: membership is verified (401 no user, 403 non-member, 200 me
     devServer.close();
   }
 });
+
+const TENANT = { "x-tenant-id": "demo-tenant", "x-user-id": "demo-user", "content-type": "application/json" };
+
+test("run trace events: started + cancel_requested are recorded and tenant-scoped", async () => {
+  // Create + publish a minimal workflow.
+  const created = await fetch(`${base}/api/workflows`, {
+    method: "POST", headers: TENANT,
+    body: JSON.stringify({ name: "trace-wf", nodes: [{ id: "a", type: "trigger" }, { id: "b", type: "wait" }], edges: [{ id: "e", from: "a", to: "b" }] }),
+  });
+  assert.equal(created.status, 201);
+  const { workflow } = (await created.json()) as { workflow: { id: string } };
+
+  const published = await fetch(`${base}/api/workflows/${workflow.id}/publish`, { method: "POST", headers: TENANT });
+  assert.equal(published.status, 201);
+
+  const started = await fetch(`${base}/api/workflows/${workflow.id}/runs`, {
+    method: "POST", headers: { ...TENANT, "idempotency-key": "trace-key-1" }, body: JSON.stringify({}),
+  });
+  assert.equal(started.status, 202);
+  const { run } = (await started.json()) as { run: { id: string } };
+
+  await fetch(`${base}/api/runs/${run.id}/cancel`, { method: "POST", headers: TENANT });
+
+  const eventsRes = await fetch(`${base}/api/runs/${run.id}/events`, { headers: TENANT });
+  assert.equal(eventsRes.status, 200);
+  const { events } = (await eventsRes.json()) as { events: Array<{ type: string; actorId: string }> };
+  const types = events.map((e) => e.type);
+  assert.ok(types.includes("run.started"), `expected run.started in ${types}`);
+  assert.ok(types.includes("run.cancel_requested"), `expected run.cancel_requested in ${types}`);
+
+  // Another tenant must not see the run or its events (404, not 403).
+  const other = await fetch(`${base}/api/runs/${run.id}/events`, {
+    headers: { "x-tenant-id": "other-tenant", "x-user-id": "demo-user" },
+  });
+  assert.equal(other.status, 404);
+});

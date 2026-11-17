@@ -5,6 +5,15 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-15 — Run trace events endpoint (Member 3: trace events)
+
+- `GET /api/runs/:id/events` returns the run's audit trace in order
+  (`run.started`, `run.cancel_requested`, worker execution/outcome and
+  recovery events) with actor and payload. Tenant-scoped: another
+  tenant's run returns 404, so neither the run nor its events leak.
+- Covered by an API test: publish -> start -> cancel -> events contain
+  `run.started` + `run.cancel_requested`; cross-tenant request is 404.
+
 ## 2026-11-15 — Restart recovery + audit trail wired end-to-end (Members 3 & 4)
 
 Branch: `feat/orchestration-recovery-audit`

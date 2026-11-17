@@ -358,6 +358,29 @@ export function createRunsRouter(deps: ApiDependencies): Router {
     });
   });
 
+  // --- Run trace events (Member 3: trace events; Member 4: audit) ------
+  // Tenant-scoped like every run route: another tenant's run is a 404,
+  // so its events (and existence) never leak.
+  router.get("/:id/events", async (request: TenantRequest, response) => {
+    const tenantId = tenantOf(request);
+    const run = await repo.getRun(tenantId, paramId(request));
+    if (!run) {
+      sendError(response, 404, "run_not_found", "Run not found.");
+      return;
+    }
+    const events = (await repo.listAuditEvents(tenantId, run.id))
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map((e) => ({
+        id: e.id,
+        type: e.type,
+        actorId: e.actorId,
+        subjectId: e.subjectId,
+        createdAt: iso(e.createdAt),
+        payload: e.payload ?? null,
+      }));
+    response.json({ events });
+  });
+
   // --- Request cancellation (Section 5.5; worker finalizes it) ---------
   router.post("/:id/cancel", async (request: TenantRequest, response) => {
     const tenantId = tenantOf(request);
