@@ -1,10 +1,10 @@
-# Daily Work Log (Ruthvik — Member 3: Orchestration ONLY)
+# Daily Work Log — Member 3: Orchestration
 
 Company rule: at least one meaningful commit per working day. "Meaningful"
 means a real fix, feature, test, or doc that a reviewer can approve —
 never an empty or whitespace commit. This file is the queue and the proof.
 
-**Scope rule (set by Ruthvik, 2026-11-19): our work is Member 3 —
+**Scope rule: this workstream is Member 3 —
 Orchestration only.** Queue, worker, saga state machine, step handlers,
 retry/backoff, compensation, recovery, duplicate-delivery safety, and
 trace/timeline events. Member 4 (MongoDB models, tenancy, isolation,
@@ -38,12 +38,13 @@ seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
 | 2026-11-17 | `5dc0089` | Run trace events endpoint (`GET /api/runs/:id/events`) — Member 3 trace events |
 | 2026-11-19 | `9084f63` | Real readiness probe (done before the Member-3-only scope rule) |
 | 2026-11-19 | `fe015b7` | Tenant-isolation review suite (Member 4 — done before the scope rule; Member 4 owns it from here) |
+| 2026-11-19 | _this commit_ | Periodic recovery sweep (`startPeriodicRecovery`, non-overlapping, `RECOVERY_SWEEP_INTERVAL_MS`) + neutral wording cleanup |
 
 ## Backlog — Member 3 only (real work, in order)
 
-- [ ] Worker: periodic recovery sweep — recovery currently runs only at
-      worker startup; an interval sweep catches runs stranded while the
-      worker stays up (BullMQ job lost, Redis flush)
+- [x] Worker: periodic recovery sweep — recovery previously ran only at
+      worker startup; an interval sweep now catches runs stranded while
+      the worker stays up (BullMQ job lost, Redis flush)
 - [ ] Worker: structured JSON logging with runId/tenantId/stepId context
       instead of free-text console logs, so traces are searchable
 - [ ] Worker: duplicate-delivery stress test — same job delivered 3×

@@ -126,6 +126,11 @@ steps do not cause false stalled-job redeliveries.
   `run.compensated`, `run.failed`, `run.cancelled`) via
   `recordAuditEvent` in `@workflow/data` (best-effort, never blocking).
 
+Recovery runs at worker startup **and** periodically
+(`RECOVERY_SWEEP_INTERVAL_MS`, default 60s) via `startPeriodicRecovery` —
+non-overlapping and non-fatal — so runs stranded while the worker stays
+up are resumed too.
+
 ## Trace events
 
 Every run carries an ordered audit trace (API: workflow/run lifecycle,

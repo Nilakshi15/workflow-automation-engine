@@ -53,3 +53,38 @@ export async function recoverStaleRuns(
   }
   return results;
 }
+
+/**
+ * Periodic recovery: the startup sweep only helps across restarts, but a
+ * run can also be stranded while the worker stays up (job lost after
+ * enqueue, Redis flushed mid-flight). Runs `recoverStaleRuns` on an
+ * interval; sweeps never overlap (a slow sweep skips the next tick
+ * instead of piling up), and failures are logged, never thrown — the
+ * sweep must not take the worker down. Returns a stop function.
+ */
+export function startPeriodicRecovery(
+  repository: WorkflowRepository,
+  options: {
+    intervalMs?: number;
+    staleAfterMs?: number;
+    onError?: (error: unknown) => void;
+    onRecovered?: (results: RecoveryResult[]) => void;
+  } = {},
+): () => void {
+  const intervalMs = options.intervalMs ?? 60_000;
+  let sweeping = false;
+  const timer = setInterval(() => {
+    if (sweeping) return; // skip tick: previous sweep still running
+    sweeping = true;
+    recoverStaleRuns(repository, { staleAfterMs: options.staleAfterMs })
+      .then((results) => {
+        if (results.length) options.onRecovered?.(results);
+      })
+      .catch((error) => options.onError?.(error))
+      .finally(() => {
+        sweeping = false;
+      });
+  }, intervalMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
+}

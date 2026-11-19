@@ -5,6 +5,14 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-19 — Periodic recovery sweep (Member 3)
+
+- Recovery previously ran only at worker startup. `startPeriodicRecovery`
+  now re-sweeps on `RECOVERY_SWEEP_INTERVAL_MS` (default 60s) so runs
+  stranded while the worker stays up (lost job, Redis flush) are also
+  resumed. Sweeps never overlap and never throw. Covered by a new
+  worker test (worker suite 29 tests).
+
 ## 2026-11-19 — Tenant-isolation review suite (Member 4, Week 4)
 
 - `packages/data/src/isolation.test.ts`: 7 tests proving every

@@ -46,3 +46,23 @@ describe("recoverStaleRuns", () => {
     assert.equal((await repo.getRun("tenant-a", freshId))?.status, "pending");
   });
 });
+
+describe("startPeriodicRecovery", () => {
+  it("resumes stale runs on an interval and stops cleanly", async () => {
+    const { startPeriodicRecovery } = await import("./recovery.js");
+    const repo = new InMemoryWorkflowRepository();
+    const runId = await seedRun(repo, 10 * 60_000);
+    // Make the run stale relative to the real clock used by the sweep.
+    const stop = startPeriodicRecovery(repo, { intervalMs: 25, staleAfterMs: 0 });
+    try {
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        if ((await repo.getRun("tenant-a", runId))?.status === "succeeded") break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.equal((await repo.getRun("tenant-a", runId))?.status, "succeeded");
+    } finally {
+      stop();
+    }
+  });
+});

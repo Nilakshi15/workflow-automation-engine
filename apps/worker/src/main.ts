@@ -3,7 +3,7 @@ import { Redis } from "ioredis";
 import { loadWorkerConfig } from "@workflow/config";
 import { connectWorkflowRepository } from "@workflow/data";
 import { executeRun } from "./orchestrator.js";
-import { recoverStaleRuns } from "./recovery.js";
+import { recoverStaleRuns, startPeriodicRecovery } from "./recovery.js";
 
 const config = loadWorkerConfig();
 
@@ -40,6 +40,16 @@ async function start(): Promise<void> {
     console.error("Recovery sweep failed (continuing):", error);
   }
 
+  // Periodic recovery: also catch runs stranded while this worker stays
+  // up (lost job after enqueue, Redis flush). Non-overlapping, non-fatal.
+  const stopPeriodicRecovery = startPeriodicRecovery(repository, {
+    intervalMs: config.RECOVERY_SWEEP_INTERVAL_MS,
+    onRecovered: (results) =>
+      console.log(`Periodic recovery resumed ${results.length} stale run(s): ` +
+        results.map((r) => `${r.runId}=${r.outcome}`).join(", ")),
+    onError: (error) => console.error("Periodic recovery sweep failed (continuing):", error),
+  });
+
   const worker = new Worker<RunJob>(
     config.WORKFLOW_QUEUE_NAME,
     async (job: Job<RunJob>) => {
@@ -68,6 +78,7 @@ async function start(): Promise<void> {
   worker.on("error", (error) => console.error(`Worker error: ${error.message}`));
 
   async function shutdown() {
+    stopPeriodicRecovery();
     await worker.close();
     await closeMongo();
     await connection.quit();
