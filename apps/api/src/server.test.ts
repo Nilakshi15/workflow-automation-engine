@@ -215,3 +215,19 @@ test("run trace events: started + cancel_requested are recorded and tenant-scope
   });
   assert.equal(other.status, 404);
 });
+
+test("readiness reflects store health (503 when the store is down)", async () => {
+  const { createApp: mk } = await import("./app.js");
+  const { InMemoryWorkflowRepository } = await import("@workflow/data");
+  const downRepo = new InMemoryWorkflowRepository();
+  downRepo.ping = async () => false;
+  const srv = mk({ repository: downRepo }).listen(0);
+  await new Promise((r) => srv.once("listening", r));
+  const port = (srv.address() as import("node:net").AddressInfo).port;
+  const res = await fetch(`http://127.0.0.1:${port}/health/ready`);
+  assert.equal(res.status, 503);
+  const body = (await res.json()) as { status: string; checks: { store: string } };
+  assert.equal(body.status, "not_ready");
+  assert.equal(body.checks.store, "unreachable");
+  srv.close();
+});

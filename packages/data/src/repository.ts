@@ -40,6 +40,9 @@ export interface StepAttemptPatch {
 }
 
 export interface WorkflowRepository {
+  /** Liveness probe for readiness checks; resolves false (never throws) when the store is unreachable. */
+  ping(): Promise<boolean>;
+
   /** Create a tenant organization. `id` may be pinned for seeded/demo data. */
   createOrganization(name: string, id?: string): Promise<Organization>;
   getOrganization(tenantId: string): Promise<Organization | null>;

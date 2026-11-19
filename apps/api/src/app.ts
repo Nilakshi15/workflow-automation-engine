@@ -28,9 +28,16 @@ export function createApp(deps?: Partial<ApiDependencies>) {
     response.status(200).json({ status: "ok" });
   });
 
-  app.get("/health/ready", (_request, response) => {
-    // Readiness will include MongoDB and Redis checks once those connections are added.
-    response.status(200).json({ status: "ready" });
+  app.get("/health/ready", async (_request, response) => {
+    // Real readiness: the API is ready only when its source of truth
+    // (the workflow repository / MongoDB) answers a ping. Liveness
+    // above stays unconditional so orchestrators can restart us.
+    const storeOk = await dependencies.repository.ping().catch(() => false);
+    if (storeOk) {
+      response.status(200).json({ status: "ready", checks: { store: "ok" } });
+    } else {
+      response.status(503).json({ status: "not_ready", checks: { store: "unreachable" } });
+    }
   });
 
   return app;

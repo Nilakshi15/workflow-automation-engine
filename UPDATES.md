@@ -5,6 +5,15 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-19 — Real readiness probe (daily commit)
+
+- `WorkflowRepository.ping()` added (Mongo: `db.command({ ping: 1 })`,
+  never throws; in-memory: always true).
+- `GET /health/ready` now returns `200 {status:"ready", checks:{store:"ok"}}`
+  only when the store answers, else `503 not_ready` — previously it
+  always claimed ready. Liveness stays unconditional.
+- Test: readiness returns 503 with an unreachable store.
+
 ## 2026-11-15 — Run trace events endpoint (Member 3: trace events)
 
 - `GET /api/runs/:id/events` returns the run's audit trace in order

@@ -300,6 +300,10 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
     return [...this.stepStates.values()].filter((s) => s.runId === runId).map(clone);
   }
 
+  async ping(): Promise<boolean> {
+    return true; // in-memory store is always reachable
+  }
+
   async listStaleRuns(before: Date): Promise<RunDoc[]> {
     const live = new Set(["pending", "running", "compensating"]);
     return [...this.runs.values()]
