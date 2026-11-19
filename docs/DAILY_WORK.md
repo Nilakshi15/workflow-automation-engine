@@ -1,43 +1,67 @@
-# Daily Work Log (Ruthvik — Members 3 & 4)
+# Daily Work Log (Ruthvik — Member 3: Orchestration ONLY)
 
 Company rule: at least one meaningful commit per working day. "Meaningful"
 means a real fix, feature, test, or doc that a reviewer can approve —
 never an empty or whitespace commit. This file is the queue and the proof.
 
+**Scope rule (set by Ruthvik, 2026-11-19): our work is Member 3 —
+Orchestration only.** Queue, worker, saga state machine, step handlers,
+retry/backoff, compensation, recovery, duplicate-delivery safety, and
+trace/timeline events. Member 4 (MongoDB models, tenancy, isolation,
+seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
+(integration/CI) work is NOT ours — we only coordinate at the boundaries
+(audit events + run states are the shared surfaces we hand to them).
+
 ## Routine (5 steps, ~30–60 min)
 
 1. `git checkout dev && git pull` — start from the latest integration state.
-2. Pick the top unchecked item from the backlog below (or a fresh bug you
-   noticed — write it here first).
-3. Branch `feat/<area>-<thing>`, implement, run `npm run build && npm test
-   && npm run check`.
+2. Pick the top unchecked **Member 3** item from the backlog below (or a
+   fresh orchestration bug you noticed — write it here first).
+3. Branch `feat/orchestration-<thing>` or `feat/worker-<thing>`, implement,
+   run `npm run build && npm test && npm run check`.
 4. Commit with a conventional message, push, open/extend the PR.
 5. Tick the item here and add the commit hash + one-line result.
+
+## Member 3 deliverable & tests we own
+
+- Deliverable: workflows execute reliably in the background — topological
+  DAG execution, retries with capped exponential backoff, reverse-order
+  compensation, idempotent attempts, restart recovery, duplicate-job
+  safety, timeline/trace events.
+- Own the tests for: state transitions, backoff timing, compensation
+  order, duplicate delivery, restart recovery.
 
 ## Log
 
 | Date | Commit | Work |
 |---|---|---|
-| 2026-11-17 | `5dc0089` | Run trace events endpoint (`GET /api/runs/:id/events`) |
-| 2026-11-19 | `9084f63` | Real readiness probe (`/health/ready` backed by repository ping) |
-| 2026-11-19 | `fe015b7` | Tenant-isolation review suite (data tests 13 → 20) |
+| 2026-11-17 | `5dc0089` | Run trace events endpoint (`GET /api/runs/:id/events`) — Member 3 trace events |
+| 2026-11-19 | `9084f63` | Real readiness probe (done before the Member-3-only scope rule) |
+| 2026-11-19 | `fe015b7` | Tenant-isolation review suite (Member 4 — done before the scope rule; Member 4 owns it from here) |
 
-## Backlog (real work, in order)
+## Backlog — Member 3 only (real work, in order)
 
-- [ ] Worker: requeue sweep on an interval (today recovery only runs at
-      startup; a periodic sweep catches runs stranded while the worker lives)
-- [ ] API: expose workflow audit events (`GET /api/workflows/:id/events`)
-      reusing the runs trace pattern
-- [ ] Data: Mongo-backed isolation test (same suite against a real Mongo
-      via an env-gated test; needs Docker, mark `skip` without it)
-- [ ] Worker: structured JSON logging with runId/tenantId context instead
-      of free-text console logs
-- [ ] API: `GET /api/runs/:id` include `events` count + link, so clients
-      can discover the trace endpoint
-- [ ] Docs: update `docs/API_CONTRACT.md` implementation notes for the
-      events + readiness endpoints
-- [ ] indocs: regenerate the multi-branch index after PR #11 merges and
-      note the new endpoints in `docs/modules/api.md`
-- [ ] Review/merge duty: re-check open PRs (#8, #9, #10, #11) — a review
-      comment that unblocks a teammate counts as the day's work when
-      paired with a small fix on the same branch
+- [ ] Worker: periodic recovery sweep — recovery currently runs only at
+      worker startup; an interval sweep catches runs stranded while the
+      worker stays up (BullMQ job lost, Redis flush)
+- [ ] Worker: structured JSON logging with runId/tenantId/stepId context
+      instead of free-text console logs, so traces are searchable
+- [ ] Worker: duplicate-delivery stress test — same job delivered 3×
+      concurrently must still produce exactly one set of attempts
+- [ ] Orchestrator: compensation-order test with 4+ completed steps,
+      proving strict reverse topological undo order
+- [ ] Orchestrator: backoff-cap test — delays must never exceed the
+      configured cap even at high attempt counts
+- [ ] Handlers: HTTP-mock handler timeout test (slow upstream counts as a
+      failed attempt and follows the retry policy)
+- [ ] Recovery: recovered `compensating` runs must resume compensation,
+      not restart execution from step 1 (regression test + fix if needed)
+- [ ] Docs: keep `docs/ORCHESTRATION.md` in sync with every behaviour
+      change above (state machine, recovery, trace events)
+
+## Out of scope for us (other members — do not pick up)
+
+- Member 1 (Nilakshi): SvelteKit UI, canvas, run views, accessibility
+- Member 2: Express API routes, contracts, idempotency-key endpoint work
+- Member 4: MongoDB models/indexes, tenancy, isolation, seeded demo data
+- Member 5: CI, Docker Compose, integration/release, docs portal
