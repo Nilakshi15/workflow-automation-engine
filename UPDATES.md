@@ -5,6 +5,16 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-19 — Tenant-isolation review suite (Member 4, Week 4)
+
+- `packages/data/src/isolation.test.ts`: 7 tests proving every
+  tenant-scoped repository method treats another tenant's resources as
+  non-existent — get/list workflows, versions, blocked cross-tenant
+  publish, runs (get/list/status/cancel untouched), rejected
+  cross-tenant run creation, per-tenant idempotency scoping, and
+  step-state/attempt/audit + membership scoping. Wired into the data
+  test script (data suite now 20 tests).
+
 ## 2026-11-19 — Real readiness probe (daily commit)
 
 - `WorkflowRepository.ping()` added (Mongo: `db.command({ ping: 1 })`,
