@@ -36,8 +36,6 @@ seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
 | Date | Commit | Work |
 |---|---|---|
 | 2026-11-17 | `5dc0089` | Run trace events endpoint (`GET /api/runs/:id/events`) — Member 3 trace events |
-| 2026-11-19 | `9084f63` | Real readiness probe (done before the Member-3-only scope rule) |
-| 2026-11-19 | `fe015b7` | Tenant-isolation review suite (Member 4 — done before the scope rule; Member 4 owns it from here) |
 | 2026-11-19 | _this commit_ | Periodic recovery sweep (`startPeriodicRecovery`, non-overlapping, `RECOVERY_SWEEP_INTERVAL_MS`) + neutral wording cleanup |
 
 ## Backlog — Member 3 only (real work, in order)

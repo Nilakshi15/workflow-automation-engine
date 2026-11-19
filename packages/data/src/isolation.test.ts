@@ -1,5 +1,5 @@
 /**
- * Tenant-isolation review (Member 4, Week 4).
+ * Tenant-isolation review.
  *
  * The data layer's core promise: a tenant can never read, list, mutate,
  * publish, run, or cancel another tenant's resources — every attempt

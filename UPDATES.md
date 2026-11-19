@@ -13,7 +13,7 @@ roadmap see `docs/TEAM_PLAN.md`.
   resumed. Sweeps never overlap and never throw. Covered by a new
   worker test (worker suite 29 tests).
 
-## 2026-11-19 — Tenant-isolation review suite (Member 4, Week 4)
+## 2026-11-19 — Tenant-isolation review suite
 
 - `packages/data/src/isolation.test.ts`: 7 tests proving every
   tenant-scoped repository method treats another tenant's resources as
@@ -41,7 +41,7 @@ roadmap see `docs/TEAM_PLAN.md`.
 - Covered by an API test: publish -> start -> cancel -> events contain
   `run.started` + `run.cancel_requested`; cross-tenant request is 404.
 
-## 2026-11-15 — Restart recovery + audit trail wired end-to-end (Members 3 & 4)
+## 2026-11-15 — Restart recovery + audit trail wired end-to-end (Member 3)
 
 Branch: `feat/orchestration-recovery-audit`
 
