@@ -5,6 +5,16 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-20 — Duplicate-delivery guard (Member 3)
+
+- Stress test (same job delivered 3x concurrently) exposed a real race:
+  concurrent `executeRun` calls read the same initial step states and
+  could execute steps twice. Fixed with a per-run in-flight execution
+  guard in the orchestrator — a duplicate delivery waits for the active
+  execution, then re-reads the run (terminal or safely resumable).
+- Test asserts each step executes exactly once and exactly 3 execute
+  attempts are persisted. Worker suite 35.
+
 ## 2026-11-20 — Structured JSON worker logging (Member 3)
 
 - New `apps/worker/src/logger.ts`: one JSON object per line with `ts`,

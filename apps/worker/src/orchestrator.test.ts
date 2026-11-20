@@ -259,3 +259,31 @@ test("real handlers: wait + custom_task deliberate failure drive retry then comp
   assert.equal(payAttempts.length, 3);
   assert.ok(payAttempts.every((a) => a.error?.message === "Simulated payment failure"));
 });
+
+test("(f) duplicate delivery: same job delivered 3x concurrently executes each step exactly once", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const runId = await createRun(repo, linearDef(), "key-dup");
+  const calls: string[] = [];
+  const slow = async (c: { stepId: string }) => {
+    calls.push(c.stepId);
+    await new Promise((r) => setTimeout(r, 20));
+    return { output: {} };
+  };
+  const registry: HandlerRegistry = {
+    trigger: handler({ execute: slow }),
+    custom_task: handler({ execute: slow }),
+  };
+
+  const outcomes = await Promise.all([
+    executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep }),
+    executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep }),
+    executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep }),
+  ]);
+
+  assert.equal((await repo.getRun(TENANT, runId))?.status, "succeeded");
+  assert.deepEqual([...calls].sort(), ["reserve", "ship", "trigger"]);
+  const executeAttempts = (await repo.listStepAttempts(TENANT, runId)).filter((a) => a.kind === "execute");
+  assert.equal(executeAttempts.length, 3);
+  assert.ok(executeAttempts.every((a) => a.status === "succeeded"));
+  void outcomes;
+});

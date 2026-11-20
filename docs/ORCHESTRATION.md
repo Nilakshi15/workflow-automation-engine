@@ -140,3 +140,8 @@ types: `workflow.published`, `run.started`, `run.cancel_requested`,
 `run.execution_started`, `run.execution_resumed`,
 `run.recovery_requested`, `run.succeeded`, `run.compensated`,
 `run.failed`, `run.cancelled`.
+
+Duplicate deliveries of the same run are guarded twice: persisted step
+states make cross-process redelivery resumable, and an in-flight
+execution map in the orchestrator makes concurrent same-process
+deliveries wait and re-read instead of executing steps twice.

@@ -62,7 +62,35 @@ export function topologicalOrder(definition: WorkflowDefinition): string[] {
   return order;
 }
 
+/**
+ * In-flight executions, keyed by tenant + run. BullMQ can deliver the
+ * same job more than once (redelivery after a stall, producer retry),
+ * and with worker concurrency > 1 two deliveries of the SAME run can be
+ * processed at the same time. Without a guard both would read the same
+ * initial step states and execute the same steps twice. The second
+ * delivery instead waits for the first to finish, then re-reads the run
+ * (now terminal, or safely resumable if the first attempt failed).
+ * Cross-process duplicates remain safe via the persisted step states.
+ */
+const executionsInFlight = new Map<string, Promise<ExecuteRunOutcome>>();
+
 export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRunOutcome> {
+  const key = `${options.tenantId}\u0000${options.runId}`;
+  const inFlight = executionsInFlight.get(key);
+  if (inFlight) {
+    await inFlight.catch(() => undefined);
+    return executeRun(options);
+  }
+  const execution = executeRunInternal(options);
+  executionsInFlight.set(key, execution);
+  try {
+    return await execution;
+  } finally {
+    if (executionsInFlight.get(key) === execution) executionsInFlight.delete(key);
+  }
+}
+
+async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRunOutcome> {
   const repo = options.repository;
   const registry = options.registry;
   const policy: Required<RetryPolicy> = { ...DEFAULT_RETRY_POLICY, ...(options.retryPolicy ?? {}) };
