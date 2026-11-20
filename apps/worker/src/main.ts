@@ -4,6 +4,9 @@ import { loadWorkerConfig } from "@workflow/config";
 import { connectWorkflowRepository } from "@workflow/data";
 import { executeRun } from "./orchestrator.js";
 import { recoverStaleRuns, startPeriodicRecovery } from "./recovery.js";
+import { createStructuredLogger } from "./logger.js";
+
+const log = createStructuredLogger({ context: { service: "worker" } });
 
 const config = loadWorkerConfig();
 
@@ -31,13 +34,14 @@ async function start(): Promise<void> {
   // (lost enqueue / crash mid-run). Non-fatal by design — a recovery
   // failure must never stop the worker from consuming new jobs.
   try {
-    const recovered = await recoverStaleRuns(repository);
+    const recovered = await recoverStaleRuns(repository, { logger: log });
     if (recovered.length) {
-      console.log(`Recovery sweep resumed ${recovered.length} stale run(s): ` +
-        recovered.map((r) => `${r.runId}=${r.outcome}`).join(", "));
+      log.info("recovery.sweep_completed", {
+        recovered: recovered.map((r) => ({ runId: r.runId, tenantId: r.tenantId, outcome: r.outcome })),
+      });
     }
   } catch (error) {
-    console.error("Recovery sweep failed (continuing):", error);
+    log.error("recovery.sweep_failed", { error });
   }
 
   // Periodic recovery: also catch runs stranded while this worker stays
@@ -45,9 +49,10 @@ async function start(): Promise<void> {
   const stopPeriodicRecovery = startPeriodicRecovery(repository, {
     intervalMs: config.RECOVERY_SWEEP_INTERVAL_MS,
     onRecovered: (results) =>
-      console.log(`Periodic recovery resumed ${results.length} stale run(s): ` +
-        results.map((r) => `${r.runId}=${r.outcome}`).join(", ")),
-    onError: (error) => console.error("Periodic recovery sweep failed (continuing):", error),
+      log.info("recovery.periodic_completed", {
+        recovered: results.map((r) => ({ runId: r.runId, tenantId: r.tenantId, outcome: r.outcome })),
+      }),
+    onError: (error) => log.error("recovery.periodic_failed", { error }),
   });
 
   const worker = new Worker<RunJob>(
@@ -57,8 +62,8 @@ async function start(): Promise<void> {
       // executeRun is idempotent: already-terminal runs return immediately
       // and succeeded/skipped steps are never re-executed, so BullMQ
       // redelivery after a crash is safe.
-      const outcome = await executeRun({ repository, runId, tenantId });
-      console.log(`Run ${runId} (tenant ${tenantId}) finished with outcome: ${outcome}`);
+      const outcome = await executeRun({ repository, runId, tenantId, logger: log });
+      log.info("run.job_completed", { runId, tenantId, outcome });
       return { outcome };
     },
     {
@@ -73,9 +78,9 @@ async function start(): Promise<void> {
     },
   );
 
-  worker.on("ready", () => console.log(`Worker listening on queue '${config.WORKFLOW_QUEUE_NAME}'`));
-  worker.on("failed", (job, error) => console.error(`Job ${job?.id} failed: ${error.message}`));
-  worker.on("error", (error) => console.error(`Worker error: ${error.message}`));
+  worker.on("ready", () => log.info("worker.ready", { queue: config.WORKFLOW_QUEUE_NAME }));
+  worker.on("failed", (job, error) => log.error("worker.job_failed", { jobId: job?.id, runId: job?.data?.runId, tenantId: job?.data?.tenantId, error }));
+  worker.on("error", (error) => log.error("worker.error", { error }));
 
   async function shutdown() {
     stopPeriodicRecovery();
@@ -89,6 +94,6 @@ async function start(): Promise<void> {
 }
 
 start().catch((error) => {
-  console.error(`Worker failed to start: ${error instanceof Error ? error.message : String(error)}`);
+  log.error("worker.start_failed", { error: error instanceof Error ? error : new Error(String(error)) });
   process.exit(1);
 });

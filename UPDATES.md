@@ -5,6 +5,19 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-20 — Structured JSON worker logging (Member 3)
+
+- New `apps/worker/src/logger.ts`: one JSON object per line with `ts`,
+  `level`, `event`, and merged context; child loggers carry
+  runId/tenantId/stepId; errors serialize to `{name, message}`; minimum
+  level configurable; sink injectable for tests.
+- Orchestrator emits `run.execution_started/resumed`, `step.succeeded`,
+  `step.attempt_failed` (warn), `run.succeeded/compensated/cancelled`,
+  and `run.failed` with reason; recovery and the BullMQ entrypoint log
+  through the same logger (no free-text worker logs remain).
+- Tests: 4 logger unit tests + 1 end-to-end execution-logging test
+  (worker suite 34).
+
 ## 2026-11-19 — Periodic recovery sweep (Member 3)
 
 - Recovery previously ran only at worker startup. `startPeriodicRecovery`

@@ -36,14 +36,15 @@ seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
 | Date | Commit | Work |
 |---|---|---|
 | 2026-11-17 | `5dc0089` | Run trace events endpoint (`GET /api/runs/:id/events`) — Member 3 trace events |
-| 2026-11-19 | _this commit_ | Periodic recovery sweep (`startPeriodicRecovery`, non-overlapping, `RECOVERY_SWEEP_INTERVAL_MS`) + neutral wording cleanup |
+| 2026-11-19 | `abd53ac` | Periodic recovery sweep (`startPeriodicRecovery`, non-overlapping, `RECOVERY_SWEEP_INTERVAL_MS`) |
+| 2026-11-20 | _this commit_ | Structured JSON worker logging (`logger.ts`) wired into orchestrator, recovery, and worker entrypoint |
 
 ## Backlog — Member 3 only (real work, in order)
 
 - [x] Worker: periodic recovery sweep — recovery previously ran only at
       worker startup; an interval sweep now catches runs stranded while
       the worker stays up (BullMQ job lost, Redis flush)
-- [ ] Worker: structured JSON logging with runId/tenantId/stepId context
+- [x] Worker: structured JSON logging with runId/tenantId/stepId context
       instead of free-text console logs, so traces are searchable
 - [ ] Worker: duplicate-delivery stress test — same job delivered 3×
       concurrently must still produce exactly one set of attempts

@@ -12,6 +12,7 @@
  */
 import type { WorkflowRepository } from "@workflow/data";
 import { executeRun, type ExecuteRunOutcome } from "./orchestrator.js";
+import type { StructuredLogger } from "./logger.js";
 
 export type RecoveryResult = {
   runId: string;
@@ -22,7 +23,7 @@ export type RecoveryResult = {
 
 export async function recoverStaleRuns(
   repository: WorkflowRepository,
-  options: { staleAfterMs?: number; now?: () => Date } = {},
+  options: { staleAfterMs?: number; now?: () => Date; logger?: StructuredLogger } = {},
 ): Promise<RecoveryResult[]> {
   const staleAfterMs = options.staleAfterMs ?? 60_000;
   const now = options.now ?? (() => new Date());
@@ -40,7 +41,7 @@ export async function recoverStaleRuns(
           payload: { status: run.status, updatedAt: run.updatedAt.toISOString() },
         })
         .catch(() => null);
-      const outcome = await executeRun({ repository, runId: run.id, tenantId: run.tenantId });
+      const outcome = await executeRun({ repository, runId: run.id, tenantId: run.tenantId, logger: options.logger });
       results.push({ runId: run.id, tenantId: run.tenantId, outcome });
     } catch (error) {
       results.push({

@@ -3,6 +3,7 @@ import type { WorkflowRepository } from "@workflow/data";
 import { getHandler, type HandlerRegistry, type StepContext } from "./handlers.js";
 import { assertRunTransition, assertStepTransition } from "./state.js";
 import { computeBackoffDelayMs, DEFAULT_RETRY_POLICY, type RetryPolicy } from "./backoff.js";
+import { noopLogger, type StructuredLogger } from "./logger.js";
 
 /**
  * Run-level DAG orchestrator (Member 3). This is the execution engine the
@@ -37,6 +38,8 @@ export interface ExecuteRunOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Clock; injectable for deterministic timestamps in tests. */
   now?: () => Date;
+  /** Structured logger; defaults to a no-op so library use stays quiet. */
+  logger?: StructuredLogger;
 }
 
 export type ExecuteRunOutcome =
@@ -78,8 +81,10 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
       await repo.recordAuditEvent(tenantId, { actorId: "worker", type, subjectId: runId, payload });
     } catch { /* audit is observability, not execution */ }
   };
+  const log = (options.logger ?? noopLogger).child({ runId, tenantId });
   const resumed = run.status !== "pending";
   await audit(resumed ? "run.execution_resumed" : "run.execution_started", { status: run.status });
+  log.info(resumed ? "run.execution_resumed" : "run.execution_started", { status: run.status });
 
   const workflow = await repo.getWorkflow(tenantId, run.workflowId);
   if (!workflow) throw new Error(`Workflow '${run.workflowId}' not found for tenant.`);
@@ -131,6 +136,7 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
   const cancelRun = async (): Promise<ExecuteRunOutcome> => {
     await transitionRun("cancelled");
     await audit("run.cancelled");
+    log.info("run.cancelled");
     return "cancelled";
   };
 
@@ -184,6 +190,7 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
         error: failedRun?.error ?? { message: "Run failed with nothing to compensate." },
       });
       await audit("run.failed", { reason: "step_failure_nothing_to_compensate" });
+      log.error("run.failed", { reason: "step_failure_nothing_to_compensate" });
       return "failed";
     }
     for (const stepId of compensable) {
@@ -216,11 +223,13 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
         });
         await transitionRun("failed", { error: { message: `Compensation failed for step '${stepId}': ${message}` } });
         await audit("run.failed", { reason: "compensation_failed", stepId });
+        log.error("run.failed", { reason: "compensation_failed", stepId, error: message });
         return "failed";
       }
     }
     await transitionRun("compensated");
     await audit("run.compensated");
+    log.info("run.compensated", { compensatedSteps: compensable.length });
     return "compensated";
   }
 
@@ -285,12 +294,14 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
           kind: "execute", status: "failed",
           error: { message: lastError.message }, startedAt, finishedAt: now(),
         });
+        log.warn("step.attempt_failed", { stepId: nodeId, attempt: attemptNo, maxAttempts: policy.maxAttempts, error: lastError });
         // Loop retries while attempts remain (backoff applied at loop top).
       }
     }
 
     if (succeeded) {
       await setStepStatus(node, "succeeded");
+      log.info("step.succeeded", { stepId: nodeId });
       if (!completedOrder.includes(nodeId)) completedOrder.push(nodeId);
       continue;
     }
@@ -304,5 +315,6 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
 
   await transitionRun("succeeded");
   await audit("run.succeeded");
+  log.info("run.succeeded");
   return "succeeded";
 }
