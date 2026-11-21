@@ -51,3 +51,19 @@ test("cyclic graph -> 422 with cycle issue", async () => {
 test("malformed body -> 400", async () => {
   assert.equal((await post({ name: "", nodes: [] })).status, 400);
 });
+
+test("invalid JSON body -> 400", async () => {
+  const res = await fetch(`${base}/api/workflows/validate`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{invalid-json",
+  });
+
+  assert.equal(res.status, 400);
+});
+
+test("unknown API route -> 404", async () => {
+  const res = await fetch(`${base}/api/unknown`);
+
+  assert.equal(res.status, 404);
+});
