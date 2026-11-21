@@ -5,6 +5,16 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-21 — Compensation-order + backoff-cap proofs (Member 3)
+
+- `(c3)` five-step chain, final step fails: compensation runs in strict
+  reverse execution order `s4,s3,s2,s1` (proven both by handler call
+  order and by persisted compensate attempts, using the injected clock
+  for distinct timestamps); failed step stays `failed`.
+- `(b2)` six attempts with a 2.5s cap: recorded retry sleeps are exactly
+  `1000, 2000, 2500, 2500, 2500` — the cap holds inside the real
+  orchestrator loop, not just in the backoff formula. Worker suite 37.
+
 ## 2026-11-20 — Duplicate-delivery guard (Member 3)
 
 - Stress test (same job delivered 3x concurrently) exposed a real race:

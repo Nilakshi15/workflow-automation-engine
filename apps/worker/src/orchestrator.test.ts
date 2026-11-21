@@ -287,3 +287,85 @@ test("(f) duplicate delivery: same job delivered 3x concurrently executes each s
   assert.ok(executeAttempts.every((a) => a.status === "succeeded"));
   void outcomes;
 });
+
+test("(c3) compensation undoes 4+ succeeded steps in strict reverse execution order", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const chain: WorkflowDefinition = {
+    name: "Five-step chain",
+    nodes: [
+      { id: "trigger", type: "trigger", config: {} },
+      { id: "s1", type: "custom_task", config: {} },
+      { id: "s2", type: "custom_task", config: {} },
+      { id: "s3", type: "custom_task", config: {} },
+      { id: "s4", type: "custom_task", config: {} },
+      { id: "s5", type: "custom_task", config: {} },
+    ],
+    edges: [
+      { id: "e1", from: "trigger", to: "s1" },
+      { id: "e2", from: "s1", to: "s2" },
+      { id: "e3", from: "s2", to: "s3" },
+      { id: "e4", from: "s3", to: "s4" },
+      { id: "e5", from: "s4", to: "s5" },
+    ],
+  };
+  const runId = await createRun(repo, chain, "key-comp-order");
+  const compensationOrder: string[] = [];
+  const registry: HandlerRegistry = {
+    trigger: handler({}), // no compensate handler: skipped silently
+    custom_task: handler({
+      execute: async (c) => {
+        if (c.stepId === "s5") throw new Error("final step failed");
+        return { output: {} };
+      },
+      compensate: async (c) => { compensationOrder.push(c.stepId); return { output: { compensated: true } }; },
+    }),
+  };
+
+  // Distinct, increasing timestamps so persisted attempt order is provable.
+  const base = Date.now();
+  let tick = 0;
+  const now = () => new Date(base + tick++ * 1_000);
+  const outcome = await executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep, now });
+
+  assert.equal(outcome, "compensated");
+  // Strict reverse of execution order (s1..s4); s5 failed, trigger has no undo.
+  assert.deepEqual(compensationOrder, ["s4", "s3", "s2", "s1"]);
+  const compAttempts = (await repo.listStepAttempts(TENANT, runId))
+    .filter((a) => a.kind === "compensate")
+    .sort((a, b) => (a.startedAt?.getTime() ?? 0) - (b.startedAt?.getTime() ?? 0));
+  assert.deepEqual(compAttempts.map((a) => a.stepId), ["s4", "s3", "s2", "s1"]);
+  assert.ok(compAttempts.every((a) => a.status === "succeeded"));
+  const states = new Map((await repo.listStepStates(TENANT, runId)).map((s) => [s.stepId, s.status]));
+  for (const id of ["s1", "s2", "s3", "s4"]) assert.equal(states.get(id), "compensated");
+  assert.equal(states.get("s5"), "failed");
+});
+
+test("(b2) retry delays never exceed the cap across many attempts", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const runId = await createRun(repo, linearDef(), "key-backoff-cap");
+  const sleeps: number[] = [];
+  let calls = 0;
+  const registry: HandlerRegistry = {
+    trigger: handler({}),
+    custom_task: handler({
+      execute: async (c) => {
+        if (c.stepId === "reserve") { calls++; throw new Error("always fails"); }
+        return { output: {} };
+      },
+    }),
+  };
+  const policy = { maxAttempts: 6, baseDelayMs: 1_000, maxDelayMs: 2_500, multiplier: 2 };
+
+  const outcome = await executeRun({
+    repository: repo, runId, tenantId: TENANT, registry,
+    retryPolicy: policy,
+    sleep: async (ms) => { sleeps.push(ms); },
+  });
+
+  // reserve fails terminally; trigger has no compensate handler -> failed.
+  assert.equal(outcome, "failed");
+  assert.equal(calls, 6);
+  // 1s, 2s, then capped at 2.5s for every later retry — never above cap.
+  assert.deepEqual(sleeps, [1_000, 2_000, 2_500, 2_500, 2_500]);
+  assert.ok(sleeps.every((ms) => ms <= policy.maxDelayMs));
+});

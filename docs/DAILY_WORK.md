@@ -38,7 +38,8 @@ seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
 | 2026-11-17 | `5dc0089` | Run trace events endpoint (`GET /api/runs/:id/events`) — Member 3 trace events |
 | 2026-11-19 | `abd53ac` | Periodic recovery sweep (`startPeriodicRecovery`, non-overlapping, `RECOVERY_SWEEP_INTERVAL_MS`) |
 | 2026-11-20 | `e457b52` | Structured JSON worker logging (`logger.ts`) wired into orchestrator, recovery, and worker entrypoint |
-| 2026-11-20 | _this commit_ | Duplicate-delivery guard: per-run in-flight execution map in the orchestrator + 3× concurrent stress test |
+| 2026-11-20 | `3346a8e` | Duplicate-delivery guard: per-run in-flight execution map in the orchestrator + 3× concurrent stress test |
+| 2026-11-21 | _this commit_ | Compensation-order (4-step strict reverse) + backoff-cap (recorded sleeps) orchestrator tests |
 
 ## Backlog — Member 3 only (real work, in order)
 
@@ -49,9 +50,9 @@ seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
       instead of free-text console logs, so traces are searchable
 - [x] Worker: duplicate-delivery stress test — same job delivered 3×
       concurrently must still produce exactly one set of attempts
-- [ ] Orchestrator: compensation-order test with 4+ completed steps,
+- [x] Orchestrator: compensation-order test with 4+ completed steps,
       proving strict reverse topological undo order
-- [ ] Orchestrator: backoff-cap test — delays must never exceed the
+- [x] Orchestrator: backoff-cap test — delays must never exceed the
       configured cap even at high attempt counts
 - [ ] Handlers: HTTP-mock handler timeout test (slow upstream counts as a
       failed attempt and follows the retry policy)
