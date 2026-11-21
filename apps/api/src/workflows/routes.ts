@@ -371,7 +371,10 @@ export function createRunsRouter(deps: ApiDependencies): Router {
       return;
     }
     const updated = await repo.requestRunCancellation(tenantId, run.id);
-    await auditEvent(repo, request, "run.cancel_requested", run.id, { status: run.status });
+    await auditEvent(repo, request, "run.cancel_requested", run.id, {
+      previousStatus: run.status,
+      newStatus: updated?.status,
+    });
     response.json({ run: runSummary(updated ?? run) });
   });
 
