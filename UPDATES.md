@@ -5,6 +5,19 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-23 — Compensating-run recovery regression (Member 3)
+
+- A worker can crash mid-compensation, leaving a run in `compensating`
+  with some steps already undone. Two regression tests now prove the
+  recovery behaviour: resuming such a run (directly, and via the stale
+  recovery sweep) continues compensation for the remaining steps only —
+  no step is re-executed, no step is compensated twice, and the run
+  ends `compensated` with exactly one execute attempt per step.
+- No production fix was needed; the behaviour is now locked by tests.
+  Worker suite 43. This completes the original Member 3 backlog; the
+  queue is reseeded with run-deadline, condition-resume, and
+  graceful-shutdown items.
+
 ## 2026-11-22 — HTTP-mock timeout + retry integration (Member 3)
 
 - The `http_request` handler previously had no latency/timeout model.

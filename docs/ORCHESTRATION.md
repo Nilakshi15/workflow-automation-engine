@@ -150,3 +150,7 @@ HTTP steps simulate upstream latency with `config.mockDelayMs` and a
 per-attempt `config.timeoutMs` (default 5s). A latency beyond the
 timeout fails that attempt after the timeout budget (never the full
 latency), so the retry/backoff policy applies to slow upstreams.
+
+Recovery also covers runs stranded mid-compensation: a recovered
+`compensating` run resumes undoing the remaining steps only — steps
+already compensated are skipped and no step is re-executed.

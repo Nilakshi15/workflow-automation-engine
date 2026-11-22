@@ -405,3 +405,64 @@ test("(b3) http timeout counts as a failed attempt and follows the retry policy"
   const states = new Map((await repo.listStepStates(TENANT, runId)).map((s) => [s.stepId, s.status]));
   assert.equal(states.get("call"), "failed");
 });
+
+test("(g) recovered compensating run resumes compensation, never restarts execution", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const chain: WorkflowDefinition = {
+    name: "Crash during compensation",
+    nodes: [
+      { id: "trigger", type: "trigger", config: {} },
+      { id: "s1", type: "custom_task", config: {} },
+      { id: "s2", type: "custom_task", config: {} },
+      { id: "s3", type: "custom_task", config: {} },
+    ],
+    edges: [
+      { id: "e1", from: "trigger", to: "s1" },
+      { id: "e2", from: "s1", to: "s2" },
+      { id: "e3", from: "s2", to: "s3" },
+    ],
+  };
+  const runId = await createRun(repo, chain, "key-comp-resume");
+  const t = TENANT;
+  const at = new Date();
+
+  // Simulate the crashed worker's persisted state: s1+s2 executed,
+  // s3 failed, run went into compensation, s2 already compensated,
+  // then the worker died before compensating s1.
+  await repo.updateRunStatus(t, runId, "running");
+  for (const stepId of ["s1", "s2"]) {
+    await repo.recordStepStatus(t, runId, stepId, "custom_task", "succeeded");
+    await repo.upsertStepAttempt(t, runId, stepId, 1, { kind: "execute", status: "succeeded", startedAt: at, finishedAt: at });
+  }
+  await repo.recordStepStatus(t, runId, "s3", "custom_task", "failed");
+  await repo.upsertStepAttempt(t, runId, "s3", 1, { kind: "execute", status: "failed", startedAt: at, finishedAt: at, error: { message: "boom" } });
+  await repo.updateRunStatus(t, runId, "compensating", { error: { message: "boom" } });
+  await repo.upsertStepAttempt(t, runId, "s2", 1, { kind: "compensate", status: "succeeded", startedAt: at, finishedAt: at });
+  await repo.recordStepStatus(t, runId, "s2", "custom_task", "compensated");
+
+  const executeCalls: string[] = [];
+  const compensateCalls: string[] = [];
+  const registry: HandlerRegistry = {
+    trigger: handler({ execute: async (c) => { executeCalls.push(c.stepId); return { output: {} }; } }),
+    custom_task: handler({
+      execute: async (c) => { executeCalls.push(c.stepId); return { output: {} }; },
+      compensate: async (c) => { compensateCalls.push(c.stepId); return { output: { compensated: true } }; },
+    }),
+  };
+
+  const outcome = await executeRun({ repository: repo, runId, tenantId: t, registry, sleep: noSleep });
+
+  assert.equal(outcome, "compensated");
+  // Execution must NOT restart: no step executes again.
+  assert.deepEqual(executeCalls, []);
+  // Only the not-yet-compensated step is undone; s2 is not compensated twice.
+  assert.deepEqual(compensateCalls, ["s1"]);
+  assert.equal((await repo.getRun(t, runId))?.status, "compensated");
+  const states = new Map((await repo.listStepStates(t, runId)).map((s) => [s.stepId, s.status]));
+  assert.equal(states.get("s1"), "compensated");
+  assert.equal(states.get("s2"), "compensated");
+  assert.equal(states.get("s3"), "failed");
+  // Exactly one execute attempt per step remains — nothing was re-executed.
+  const executeAttempts = (await repo.listStepAttempts(t, runId)).filter((a) => a.kind === "execute");
+  assert.equal(executeAttempts.length, 3);
+});
