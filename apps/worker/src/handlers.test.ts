@@ -39,7 +39,7 @@ test("wait sleeps for durationMs and reports the capped wait", async () => {
 
 test("http_request returns a simulated response and fails on simulated errors", async () => {
   const ok = await getHandler("http_request").execute(ctx({ url: "https://example.test/pay", method: "post" }));
-  assert.deepEqual(ok.output, { simulated: true, method: "POST", url: "https://example.test/pay", status: 200 });
+  assert.deepEqual(ok.output, { simulated: true, method: "POST", url: "https://example.test/pay", status: 200, waitedMs: 0 });
 
   await assert.rejects(
     () => getHandler("http_request").execute(ctx({ mockStatus: 500 })),
@@ -87,4 +87,25 @@ test("condition reports its branch", async () => {
     result: false,
     branch: "false",
   });
+});
+
+test("http_request slow upstream times out as a failed attempt (fast, not stalled)", async () => {
+  const started = Date.now();
+  await assert.rejects(
+    () => getHandler("http_request").execute(ctx({ mockDelayMs: 5_000, timeoutMs: 50 })),
+    /timed out after 50ms/,
+  );
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 1_000, `timeout should fire at ~50ms, took ${elapsed}ms`);
+});
+
+test("http_request latency within the timeout budget succeeds", async () => {
+  const ok = await getHandler("http_request").execute(ctx({ mockDelayMs: 30, timeoutMs: 2_000 }));
+  assert.equal(ok.output?.status, 200);
+  assert.equal(ok.output?.waitedMs, 30);
+});
+
+test("http_request rejects invalid latency/timeout config", async () => {
+  await assert.rejects(() => getHandler("http_request").execute(ctx({ mockDelayMs: -1 })), /mockDelayMs/);
+  await assert.rejects(() => getHandler("http_request").execute(ctx({ timeoutMs: 0 })), /timeoutMs/);
 });

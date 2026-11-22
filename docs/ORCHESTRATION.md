@@ -145,3 +145,8 @@ Duplicate deliveries of the same run are guarded twice: persisted step
 states make cross-process redelivery resumable, and an in-flight
 execution map in the orchestrator makes concurrent same-process
 deliveries wait and re-read instead of executing steps twice.
+
+HTTP steps simulate upstream latency with `config.mockDelayMs` and a
+per-attempt `config.timeoutMs` (default 5s). A latency beyond the
+timeout fails that attempt after the timeout budget (never the full
+latency), so the retry/backoff policy applies to slow upstreams.

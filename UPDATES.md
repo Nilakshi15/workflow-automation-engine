@@ -5,6 +5,19 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-22 — HTTP-mock timeout + retry integration (Member 3)
+
+- The `http_request` handler previously had no latency/timeout model.
+  It now honours `config.mockDelayMs` (simulated upstream latency,
+  capped at 60s) and `config.timeoutMs` (default 5s): latency beyond
+  the budget waits only for the budget, then throws a timeout error —
+  a slow upstream fails the attempt instead of stalling the worker.
+  Invalid latency/timeout config is rejected.
+- Tests: timeout fires at ~50ms against a 5s simulated latency, latency
+  within budget succeeds, invalid config rejected, and an orchestrator
+  test proves 3 timed-out attempts follow the retry policy and fail
+  the run fast (~75ms, never 15s). Worker suite 41.
+
 ## 2026-11-21 — Compensation-order + backoff-cap proofs (Member 3)
 
 - `(c3)` five-step chain, final step fails: compensation runs in strict

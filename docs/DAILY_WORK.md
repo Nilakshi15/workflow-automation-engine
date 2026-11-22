@@ -39,7 +39,8 @@ seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
 | 2026-11-19 | `abd53ac` | Periodic recovery sweep (`startPeriodicRecovery`, non-overlapping, `RECOVERY_SWEEP_INTERVAL_MS`) |
 | 2026-11-20 | `e457b52` | Structured JSON worker logging (`logger.ts`) wired into orchestrator, recovery, and worker entrypoint |
 | 2026-11-20 | `3346a8e` | Duplicate-delivery guard: per-run in-flight execution map in the orchestrator + 3× concurrent stress test |
-| 2026-11-21 | _this commit_ | Compensation-order (4-step strict reverse) + backoff-cap (recorded sleeps) orchestrator tests |
+| 2026-11-21 | `1920e38` | Compensation-order (4-step strict reverse) + backoff-cap (recorded sleeps) orchestrator tests |
+| 2026-11-22 | _this commit_ | HTTP-mock timeout: simulated latency + per-attempt timeout in the `http_request` handler, retries treat timeouts as failed attempts |
 
 ## Backlog — Member 3 only (real work, in order)
 
@@ -54,7 +55,7 @@ seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
       proving strict reverse topological undo order
 - [x] Orchestrator: backoff-cap test — delays must never exceed the
       configured cap even at high attempt counts
-- [ ] Handlers: HTTP-mock handler timeout test (slow upstream counts as a
+- [x] Handlers: HTTP-mock handler timeout test (slow upstream counts as a
       failed attempt and follows the retry policy)
 - [ ] Recovery: recovered `compensating` runs must resume compensation,
       not restart execution from step 1 (regression test + fix if needed)

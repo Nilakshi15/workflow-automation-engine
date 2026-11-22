@@ -369,3 +369,39 @@ test("(b2) retry delays never exceed the cap across many attempts", async () => 
   assert.deepEqual(sleeps, [1_000, 2_000, 2_500, 2_500, 2_500]);
   assert.ok(sleeps.every((ms) => ms <= policy.maxDelayMs));
 });
+
+test("(b3) http timeout counts as a failed attempt and follows the retry policy", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const def: WorkflowDefinition = {
+    name: "Slow upstream",
+    nodes: [
+      { id: "trigger", type: "trigger", config: {} },
+      { id: "call", type: "http_request", config: { mockDelayMs: 5_000, timeoutMs: 25 } },
+    ],
+    edges: [{ id: "e1", from: "trigger", to: "call" }],
+  };
+  const runId = await createRun(repo, def, "key-http-timeout");
+  const sleeps: number[] = [];
+
+  const started = Date.now();
+  const outcome = await executeRun({
+    repository: repo, runId, tenantId: TENANT,
+    registry: realHandlers,
+    retryPolicy: { maxAttempts: 3, baseDelayMs: 1, maxDelayMs: 5 },
+    sleep: async (ms) => { sleeps.push(ms); },
+  });
+  const elapsed = Date.now() - started;
+
+  // Trigger succeeds (no compensate handler), HTTP step times out on all
+  // 3 attempts -> run fails; total wait is ~3x25ms, never 3x5s.
+  assert.equal(outcome, "failed");
+  assert.ok(elapsed < 2_000, `run should fail fast on timeouts, took ${elapsed}ms`);
+  assert.equal(sleeps.length, 2); // one backoff sleep before attempts 2 and 3
+  const attempts = (await repo.listStepAttempts(TENANT, runId))
+    .filter((a) => a.stepId === "call" && a.kind === "execute")
+    .sort((a, b) => a.attempt - b.attempt);
+  assert.equal(attempts.length, 3);
+  assert.ok(attempts.every((a) => a.status === "failed" && /timed out/.test(a.error?.message ?? "")));
+  const states = new Map((await repo.listStepStates(TENANT, runId)).map((s) => [s.stepId, s.status]));
+  assert.equal(states.get("call"), "failed");
+});
