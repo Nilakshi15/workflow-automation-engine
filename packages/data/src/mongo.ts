@@ -4,6 +4,9 @@ import { workflowDefinitionSchema, workflowDraftSchema } from "@workflow/shared"
 import type { WorkflowRepository, CreateRunInput, StepAttemptPatch } from "./repository.js";
 import type {
   AuditEventDoc,
+  Membership,
+  MembershipRole,
+  Organization,
   RunDoc,
   RunStatus,
   StepAttemptDoc,
@@ -95,6 +98,40 @@ function assertValidDraft(definition: unknown): void {
  */
 export class MongoWorkflowRepository implements WorkflowRepository {
   constructor(private readonly db: Db) {}
+
+  async createOrganization(name: string, id?: string): Promise<Organization> {
+    const now = new Date();
+    const doc: Organization = { id: id ?? randomUUID(), name, createdAt: now, updatedAt: now };
+    await this.db.collection(COLLECTIONS.organizations).updateOne(
+      { _id: doc.id as never },
+      { $setOnInsert: toStored(doc) as never },
+      { upsert: true },
+    );
+    return doc;
+  }
+
+  async getOrganization(tenantId: string): Promise<Organization | null> {
+    const doc = await this.db.collection(COLLECTIONS.organizations).findOne({ _id: tenantId as never });
+    return fromStored<Organization>(doc as never);
+  }
+
+  async createMembership(tenantId: string, userId: string, role: MembershipRole): Promise<Membership> {
+    const existing = await this.getMembership(tenantId, userId);
+    if (existing) return existing;
+    const doc: Membership = { id: randomUUID(), tenantId, userId, role, createdAt: new Date() };
+    await this.db.collection(COLLECTIONS.memberships).insertOne(toStored(doc) as never);
+    return doc;
+  }
+
+  async getMembership(tenantId: string, userId: string): Promise<Membership | null> {
+    const doc = await this.db.collection(COLLECTIONS.memberships).findOne({ tenantId, userId });
+    return fromStored<Membership>(doc as never);
+  }
+
+  async listMemberships(tenantId: string): Promise<Membership[]> {
+    const docs = await this.db.collection(COLLECTIONS.memberships).find({ tenantId }).toArray();
+    return docs.map((d) => fromStored<Membership>(d as never)).filter((d) => d !== null);
+  }
 
   private workflows(): Collection<Stored<WorkflowDoc> & Document> {
     return this.db.collection(COLLECTIONS.workflows);

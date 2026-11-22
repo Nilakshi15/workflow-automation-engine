@@ -30,6 +30,8 @@ export interface WorkflowDetail extends WorkflowSummary {
   edges: WorkflowDraft["edges"];
 }
 
+export type WorkflowResource = WorkflowDetail;
+
 export interface PublishResult {
   workflow: WorkflowDetail;
   version: {
@@ -68,6 +70,8 @@ export interface StepExecutionDetail {
   attempts: StepAttempt[];
 }
 
+export type RunStep = StepExecutionDetail;
+
 export interface RunDetail extends RunSummary {
   error: { message?: string } | null;
   steps: StepExecutionDetail[];
@@ -91,9 +95,25 @@ export class ApiError extends Error {
   }
 }
 
-/** Storage key for tenant preference */
+/** Storage keys for tenant and user preference */
 const TENANT_STORAGE_KEY = "workflow_tenant_id";
-export const DEFAULT_TENANT_ID = "tenant-a";
+const USER_STORAGE_KEY = "workflow_user_id";
+
+/** Default tenant and user per API contract D4 dev stand-in */
+export const DEFAULT_TENANT_ID = "demo-tenant";
+export const DEFAULT_USER_ID = "demo-user";
+
+export const TENANT_HEADERS = {
+  "x-tenant-id": DEFAULT_TENANT_ID,
+  "x-user-id": DEFAULT_USER_ID,
+} as const;
+
+export const TERMINAL_RUN_STATUSES = new Set([
+  "succeeded",
+  "failed",
+  "compensated",
+  "cancelled",
+]);
 
 export function getActiveTenantId(): string {
   if (typeof window !== "undefined") {
@@ -109,6 +129,20 @@ export function setActiveTenantId(tenantId: string): void {
   }
 }
 
+export function getActiveUserId(): string {
+  if (typeof window !== "undefined") {
+    const saved = localStorage.getItem(USER_STORAGE_KEY);
+    if (saved && saved.trim()) return saved.trim();
+  }
+  return DEFAULT_USER_ID;
+}
+
+export function setActiveUserId(userId: string): void {
+  if (typeof window !== "undefined") {
+    localStorage.setItem(USER_STORAGE_KEY, userId.trim() || DEFAULT_USER_ID);
+  }
+}
+
 /**
  * Common API client for frontend requests.
  * Uses relative `/api/...` routed through SvelteKit forwarder.
@@ -117,15 +151,28 @@ export async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
   tenantId?: string,
+  userId?: string,
 ): Promise<T> {
   const headers = new Headers(options.headers);
 
   const effectiveTenant = tenantId ?? getActiveTenantId();
-  if (effectiveTenant) {
+  if (effectiveTenant && !headers.has("X-Tenant-Id") && !headers.has("x-tenant-id")) {
     headers.set("X-Tenant-Id", effectiveTenant);
   }
 
-  if (options.body && !headers.has("Content-Type")) {
+  // Contract D4 dev auth: in dev mode, server verifies membership.
+  // For the seeded demo tenant, demo-user is a verified owner out of the box.
+  // For other tenants, use saved user identity if set; avoid hardcoding an unverified identity.
+  const effectiveUser =
+    userId ??
+    (typeof window !== "undefined" ? localStorage.getItem(USER_STORAGE_KEY)?.trim() : undefined) ??
+    (effectiveTenant === DEFAULT_TENANT_ID ? DEFAULT_USER_ID : undefined);
+
+  if (effectiveUser && !headers.has("X-User-Id") && !headers.has("x-user-id")) {
+    headers.set("X-User-Id", effectiveUser);
+  }
+
+  if (options.body && !headers.has("Content-Type") && !headers.has("content-type")) {
     headers.set("Content-Type", "application/json");
   }
 
@@ -148,8 +195,8 @@ export async function apiRequest<T>(
 
   if (!response.ok) {
     throw new ApiError(
-      body?.code ?? "api_error",
-      body?.message ?? "Something went wrong.",
+      body?.code ?? (response.status === 404 ? "not_found" : "internal_error"),
+      body?.message ?? `Request failed with status ${response.status}`,
       response.status,
       Array.isArray(body?.errors) ? body.errors : [],
     );
@@ -181,7 +228,7 @@ export async function validateWorkflow(
     };
   } catch (error) {
     if (error instanceof ApiError) {
-      if (error.errors.length > 0) {
+      if (error.errors && error.errors.length > 0) {
         return {
           valid: false,
           issues: error.errors.map((issue) => ({
@@ -195,7 +242,7 @@ export async function validateWorkflow(
 
       return {
         valid: false,
-        issues: [{ code: "cycle", message: error.message }],
+        issues: [{ code: (error.code as DefinitionIssue["code"]) ?? "invalid_workflow_graph", message: error.message }],
       };
     }
 
@@ -219,13 +266,17 @@ export async function listWorkflows(tenantId?: string): Promise<WorkflowSummary[
 
 /** Get a single workflow by ID */
 export async function getWorkflow(id: string, tenantId?: string): Promise<WorkflowDetail> {
-  const res = await apiRequest<{ workflow: WorkflowDetail }>(`/api/workflows/${encodeURIComponent(id)}`, {}, tenantId);
+  const res = await apiRequest<{ workflow: WorkflowDetail }>(
+    `/api/workflows/${encodeURIComponent(id)}`,
+    {},
+    tenantId,
+  );
   return res.workflow;
 }
 
 /** Create a new workflow draft */
 export async function createWorkflow(
-  draft: WorkflowDraft,
+  draft: WorkflowDraft | WorkflowDefinition,
   tenantId?: string,
 ): Promise<WorkflowDetail> {
   const res = await apiRequest<{ workflow: WorkflowDetail }>(
@@ -242,7 +293,7 @@ export async function createWorkflow(
 /** Update an existing workflow draft */
 export async function updateWorkflow(
   id: string,
-  draft: WorkflowDraft,
+  draft: WorkflowDraft | WorkflowDefinition,
   tenantId?: string,
 ): Promise<WorkflowDetail> {
   const res = await apiRequest<{ workflow: WorkflowDetail }>(
@@ -255,6 +306,8 @@ export async function updateWorkflow(
   );
   return res.workflow;
 }
+
+export const saveWorkflow = updateWorkflow;
 
 /** Publish an immutable version of a workflow */
 export async function publishWorkflow(
@@ -281,7 +334,10 @@ export async function startWorkflowRun(
     "Idempotency-Key": idempotencyKey,
   });
 
-  const body = options.versionNumber ? JSON.stringify({ versionNumber: options.versionNumber }) : undefined;
+  const body =
+    options.versionNumber !== undefined
+      ? JSON.stringify({ versionNumber: options.versionNumber })
+      : undefined;
 
   const res = await apiRequest<{ run: RunSummary }>(
     `/api/workflows/${encodeURIComponent(workflowId)}/runs`,
@@ -295,6 +351,15 @@ export async function startWorkflowRun(
   return res.run;
 }
 
+export async function startRun(
+  workflowId: string,
+  idempotencyKey?: string,
+  tenantId?: string,
+): Promise<{ run: RunSummary }> {
+  const run = await startWorkflowRun(workflowId, { idempotencyKey }, tenantId);
+  return { run };
+}
+
 /** List execution runs */
 export async function listRuns(
   params: { workflowId?: string; status?: string; limit?: number; cursor?: string } = {},
@@ -303,7 +368,7 @@ export async function listRuns(
   const query = new URLSearchParams();
   if (params.workflowId) query.set("workflowId", params.workflowId);
   if (params.status) query.set("status", params.status);
-  if (params.limit) query.set("limit", String(params.limit));
+  if (params.limit !== undefined) query.set("limit", String(params.limit));
   if (params.cursor) query.set("cursor", params.cursor);
 
   const qs = query.toString();
@@ -313,7 +378,11 @@ export async function listRuns(
 
 /** Get run details and timeline */
 export async function getRun(id: string, tenantId?: string): Promise<RunDetail> {
-  const res = await apiRequest<{ run: RunDetail }>(`/api/runs/${encodeURIComponent(id)}`, {}, tenantId);
+  const res = await apiRequest<{ run: RunDetail }>(
+    `/api/runs/${encodeURIComponent(id)}`,
+    {},
+    tenantId,
+  );
   return res.run;
 }
 

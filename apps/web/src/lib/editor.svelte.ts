@@ -10,11 +10,14 @@ import {
 } from "@workflow/shared";
 import {
   createWorkflow,
+  getRun,
   getWorkflow,
   publishWorkflow,
   startWorkflowRun,
   updateWorkflow,
   validateWorkflow,
+  TERMINAL_RUN_STATUSES,
+  type RunDetail,
   type ValidationResult,
   type WorkflowDetail,
 } from "./api";
@@ -39,6 +42,27 @@ export class WorkflowEditor {
   saveStatus = $state<"saved" | "unsaved" | "saving" | "error">("saved");
   errorMessage = $state<string | null>(null);
 
+  /** Latest run detail, polled every 2s until terminal (API contract Section 8). */
+  run = $state<RunDetail | null>(null);
+
+  private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private mutationCounter = 0;
+
+  // Compatibility getters/setters for workflowId and actionError
+  get workflowId(): string | null {
+    return this.id;
+  }
+  set workflowId(val: string | null) {
+    this.id = val;
+  }
+
+  get actionError(): string | null {
+    return this.errorMessage;
+  }
+  set actionError(val: string | null) {
+    this.errorMessage = val;
+  }
+
   // Derived properties
   get selectedNode(): Node<StepNodeData> | null {
     if (!this.selectedNodeId) return null;
@@ -60,6 +84,7 @@ export class WorkflowEditor {
 
   /** Initialize or load an existing workflow */
   loadWorkflow(workflow: WorkflowDetail) {
+    this.stopPolling();
     this.id = workflow.id;
     this.name = workflow.name;
     this.status = workflow.status;
@@ -93,10 +118,13 @@ export class WorkflowEditor {
     this.selectedEdgeId = null;
     this.saveStatus = "saved";
     this.errorMessage = null;
+    this.run = null;
+    this.mutationCounter++;
   }
 
   /** Reset editor for creating a new workflow */
   resetNewWorkflow(initialName = "Untitled Workflow") {
+    this.stopPolling();
     this.id = null;
     this.name = initialName;
     this.status = "draft";
@@ -108,6 +136,8 @@ export class WorkflowEditor {
     this.clearValidation();
     this.saveStatus = "unsaved";
     this.errorMessage = null;
+    this.run = null;
+    this.mutationCounter++;
   }
 
   /** Add a new node to the canvas */
@@ -162,7 +192,11 @@ export class WorkflowEditor {
     }
 
     const id = `e-${connection.source}-${connection.target}`;
-    if (this.edges.some((e) => e.id === id || (e.source === connection.source && e.target === connection.target))) {
+    if (
+      this.edges.some(
+        (e) => e.id === id || (e.source === connection.source && e.target === connection.target),
+      )
+    ) {
       return;
     }
 
@@ -287,6 +321,7 @@ export class WorkflowEditor {
   }
 
   markDirty() {
+    this.mutationCounter++;
     this.saveStatus = "unsaved";
     this.clearValidation();
   }
@@ -376,6 +411,8 @@ export class WorkflowEditor {
     this.saveStatus = "saving";
     this.errorMessage = null;
 
+    const currentSeq = this.mutationCounter;
+
     try {
       const draft = this.toDraft();
       let workflow: WorkflowDetail;
@@ -389,7 +426,11 @@ export class WorkflowEditor {
 
       this.status = workflow.status;
       this.latestVersion = workflow.latestVersion;
-      this.saveStatus = "saved";
+
+      // Only mark as cleanly saved if no edits occurred while the request was in-flight
+      if (this.mutationCounter === currentSeq) {
+        this.saveStatus = "saved";
+      }
       return true;
     } catch (err) {
       this.saveStatus = "error";
@@ -406,7 +447,7 @@ export class WorkflowEditor {
     this.errorMessage = null;
 
     try {
-      // 1. Ensure draft is saved first
+      // 1. Ensure draft is saved first (contract 4.6)
       const saved = await this.saveDraft();
       if (!saved || !this.id) {
         return null;
@@ -426,15 +467,16 @@ export class WorkflowEditor {
     }
   }
 
-  /** Start a run for the current published workflow */
-  async runWorkflow(versionNumber?: number): Promise<string | null> {
-    if (!this.id) {
-      this.errorMessage = "Please save and publish the workflow before running.";
-      return null;
+  /** Start a run for the current published workflow and monitor its execution */
+  async startWorkflowRun(versionNumber?: number): Promise<string | null> {
+    // If not yet published, attempt to publish first (contract 4.6 & origin/dev flow)
+    if (this.latestVersion === null) {
+      const published = await this.publish();
+      if (!published) return null;
     }
 
-    if (this.status !== "published" && !this.latestVersion) {
-      this.errorMessage = "Workflow must be published before it can be executed.";
+    if (!this.id) {
+      this.errorMessage = "Please save and publish the workflow before running.";
       return null;
     }
 
@@ -442,15 +484,67 @@ export class WorkflowEditor {
     this.errorMessage = null;
 
     try {
-      const run = await startWorkflowRun(this.id, {
+      const idempotencyKey = crypto.randomUUID();
+      const runSummary = await startWorkflowRun(this.id, {
         versionNumber: versionNumber ?? (this.latestVersion || undefined),
+        idempotencyKey,
       });
-      return run.id;
+
+      // Fetch full initial run details and schedule polling
+      try {
+        this.run = await getRun(runSummary.id);
+      } catch {
+        this.run = {
+          ...runSummary,
+          error: null,
+          steps: [],
+        };
+      }
+
+      this.schedulePoll();
+      return runSummary.id;
     } catch (err) {
       this.errorMessage = err instanceof Error ? err.message : "Failed to start workflow run.";
       return null;
     } finally {
       this.busy = false;
     }
+  }
+
+  /** Alias for startWorkflowRun to preserve caller compatibility */
+  async runWorkflow(versionNumber?: number): Promise<string | null> {
+    return this.startWorkflowRun(versionNumber);
+  }
+
+  /** Polls run details every 2s until a terminal status is reached (contract Section 8) */
+  private schedulePoll() {
+    this.stopPolling();
+    if (!this.run || TERMINAL_RUN_STATUSES.has(this.run.status)) return;
+
+    this.pollTimer = setTimeout(async () => {
+      try {
+        if (this.run) {
+          this.run = await getRun(this.run.id);
+        }
+      } catch (error) {
+        this.errorMessage =
+          error instanceof Error ? error.message : "Failed to update run status.";
+        return;
+      }
+      this.schedulePoll();
+    }, 2000);
+  }
+
+  /** Stops polling timer to prevent leaks */
+  stopPolling() {
+    if (this.pollTimer) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
+  }
+
+  /** Cleanup on unmount */
+  destroy() {
+    this.stopPolling();
   }
 }

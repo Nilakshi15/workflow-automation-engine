@@ -1,6 +1,9 @@
 import type { WorkflowDefinition } from "@workflow/shared";
 import type {
   AttemptKind,
+  Membership,
+  MembershipRole,
+  Organization,
   AttemptStatus,
   AuditEventDoc,
   RunDoc,
@@ -37,6 +40,15 @@ export interface StepAttemptPatch {
 }
 
 export interface WorkflowRepository {
+  /** Create a tenant organization. `id` may be pinned for seeded/demo data. */
+  createOrganization(name: string, id?: string): Promise<Organization>;
+  getOrganization(tenantId: string): Promise<Organization | null>;
+  /** Add a user to a tenant. Unique per (tenantId, userId). */
+  createMembership(tenantId: string, userId: string, role: MembershipRole): Promise<Membership>;
+  getMembership(tenantId: string, userId: string): Promise<Membership | null>;
+  listMemberships(tenantId: string): Promise<Membership[]>;
+
+
   /** Create a workflow whose draft is the given (shared-schema-valid) definition. */
   createWorkflow(tenantId: string, name: string, draft: WorkflowDefinition): Promise<WorkflowDoc>;
   listWorkflows(tenantId: string): Promise<WorkflowDoc[]>;

@@ -5,6 +5,41 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-14 — Frontend publish & run flow (canvas -> API -> timeline)
+
+Branch: `feat/web-publish-run-flow`
+
+- `apps/web/src/lib/api.ts`: workflow/run client for contract Sections
+  4-5 (create/save/publish/start-run/get-run/cancel) with the Section 7
+  `ApiError` shape and D4 demo tenant headers (`demo-tenant`/`demo-user`).
+- `editor.svelte.ts`: save draft (create then PUT), publish (saves first,
+  per contract 4.6), start run (publishes if needed, one Idempotency-Key
+  per click), and 2-second polling of the run until a terminal status
+  (Section 8). Definitions now send node `label`/`position` (D2).
+- UI: Save draft / Publish / Run workflow buttons in the heading (draft
+  badge shows `Published v<n>`), new `RunPanel` timeline component
+  showing run status and per-step attempts.
+- Live smoke test: API server (in-memory fallback) — health, validate,
+  create, publish v1 verified over HTTP; non-member correctly got 403.
+
+## 2026-11-13 — Week 2: tenant context with membership verification (Member 4)
+
+Branch: `feat/week2-tenant-context`
+
+- `@workflow/data`: organizations/memberships repository methods
+  (create/get/list, unique per tenant+user) and `seedDemoTenant()`
+  (`demo-tenant` / `demo-user`, owner) for contract D4 local development.
+- API: tenant middleware now supports `authMode: "dev"` — requires
+  `X-Tenant-Id` + `X-User-Id` and verifies membership in the data layer
+  (401 missing identity, 403 non-member). `server.ts` defaults to dev
+  mode and seeds the demo tenant; `AUTH_MODE=header` keeps the trusted
+  header-only behaviour used by tests.
+- Week 1 verified before starting (see README/UPDATES history): contracts,
+  schemas, and worker execution/orchestration/retry/compensation are
+  implemented and covered by tests (56 passing at audit time).
+- Still external: GitHub branch protection must be enabled by the repo
+  owner (no admin access from this account).
+
 ## 2026-11-13 — Workflow & run API endpoints (API Contract v1.1)
 
 Branch: `feat/api-workflow-runs`

@@ -2,15 +2,19 @@
   import { goto } from "$app/navigation";
   import {
     createWorkflow,
+    getRun,
     listRuns,
     listWorkflows,
     startWorkflowRun,
+    TERMINAL_RUN_STATUSES,
+    type RunDetail,
     type RunSummary,
     type WorkflowSummary,
   } from "$lib/api";
   import { sampleNodes, sampleEdges } from "$lib/sample";
+  import RunPanel from "$lib/components/RunPanel.svelte";
   import Toast from "$lib/components/Toast.svelte";
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
 
   let workflows = $state<WorkflowSummary[]>([]);
   let runs = $state<RunSummary[]>([]);
@@ -18,6 +22,11 @@
   let errorMessage = $state<string | null>(null);
   let toastMessage = $state<string | null>(null);
   let toastType = $state<"success" | "error" | "info">("info");
+
+  // Live run monitoring panel state (integrated from origin/dev)
+  let monitoredRun = $state<RunDetail | null>(null);
+  let monitoredRunError = $state<string | null>(null);
+  let pollTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Create workflow modal
   let showCreateModal = $state(false);
@@ -29,27 +38,64 @@
     loading = true;
     errorMessage = null;
     try {
+      // Do not swallow errors; let genuine API failures surface to the user
       const [wfList, runRes] = await Promise.all([
-        listWorkflows().catch((err) => {
-          console.warn("Could not load workflows:", err);
-          return [] as WorkflowSummary[];
-        }),
-        listRuns({ limit: 10 }).catch((err) => {
-          console.warn("Could not load runs:", err);
-          return { runs: [] as RunSummary[], nextCursor: null };
-        }),
+        listWorkflows(),
+        listRuns({ limit: 10 }),
       ]);
       workflows = wfList;
       runs = runRes.runs;
     } catch (err) {
+      console.error("Dashboard failed to load data:", err);
       errorMessage = err instanceof Error ? err.message : "Failed to load dashboard data.";
     } finally {
       loading = false;
     }
   }
 
+  function stopRunPolling() {
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function scheduleRunPoll(runId: string) {
+    stopRunPolling();
+    if (!monitoredRun || TERMINAL_RUN_STATUSES.has(monitoredRun.status)) return;
+
+    pollTimer = setTimeout(async () => {
+      try {
+        monitoredRun = await getRun(runId);
+        // Refresh dashboard runs table quietly
+        listRuns({ limit: 10 }).then((res) => {
+          runs = res.runs;
+        }).catch(() => {});
+      } catch (err) {
+        monitoredRunError = err instanceof Error ? err.message : "Failed to poll run.";
+        return;
+      }
+      scheduleRunPoll(runId);
+    }, 2000);
+  }
+
+  async function inspectRun(runId: string) {
+    stopRunPolling();
+    monitoredRunError = null;
+    try {
+      monitoredRun = await getRun(runId);
+      scheduleRunPoll(runId);
+    } catch (err) {
+      monitoredRunError = err instanceof Error ? err.message : "Failed to load run details.";
+    }
+  }
+
   onMount(() => {
     loadData();
+  });
+
+  onDestroy(() => {
+    stopRunPolling();
   });
 
   const publishedCount = $derived(workflows.filter((w) => w.status === "published").length);
@@ -81,10 +127,34 @@
         }));
       } else if (selectedTemplate === "condition_branch") {
         initialNodes = [
-          { id: "trigger", type: "trigger", label: "Webhook Event", position: { x: 80, y: 150 }, config: {} },
-          { id: "check_fraud", type: "condition", label: "Check Risk Score", position: { x: 340, y: 150 }, config: { result: true } },
-          { id: "approve", type: "custom_task", label: "Approve Order", position: { x: 600, y: 80 }, config: { taskName: "approve_order" } },
-          { id: "review", type: "custom_task", label: "Manual Review", position: { x: 600, y: 220 }, config: { taskName: "manual_review" } },
+          {
+            id: "trigger",
+            type: "trigger",
+            label: "Webhook Event",
+            position: { x: 80, y: 150 },
+            config: {},
+          },
+          {
+            id: "check_fraud",
+            type: "condition",
+            label: "Check Risk Score",
+            position: { x: 340, y: 150 },
+            config: { result: true },
+          },
+          {
+            id: "approve",
+            type: "custom_task",
+            label: "Approve Order",
+            position: { x: 600, y: 80 },
+            config: { taskName: "approve_order" },
+          },
+          {
+            id: "review",
+            type: "custom_task",
+            label: "Manual Review",
+            position: { x: 600, y: 220 },
+            config: { taskName: "manual_review" },
+          },
         ];
         initialEdges = [
           { id: "e-trig-cond", from: "trigger", to: "check_fraud" },
@@ -114,7 +184,10 @@
     event.stopPropagation();
     try {
       const run = await startWorkflowRun(workflowId);
-      goto(`/runs/${run.id}`);
+      toastMessage = `Execution ${run.id.slice(0, 8)} started!`;
+      toastType = "success";
+      await inspectRun(run.id);
+      await loadData();
     } catch (err) {
       toastMessage = err instanceof Error ? err.message : "Failed to trigger run.";
       toastType = "error";
@@ -213,6 +286,10 @@
           <div style="padding: 30px; text-align: center; color: var(--text-muted); font-size: 12px;">
             Loading workflows...
           </div>
+        {:else if errorMessage && workflows.length === 0}
+          <div style="padding: 30px; text-align: center; color: var(--text-muted); font-size: 12px;">
+            Unable to display workflows due to an API error.
+          </div>
         {:else if workflows.length === 0}
           <div class="empty-state">
             <div class="empty-icon">🔀</div>
@@ -289,6 +366,10 @@
           <div style="padding: 30px; text-align: center; color: var(--text-muted); font-size: 12px;">
             Loading executions...
           </div>
+        {:else if errorMessage && runs.length === 0}
+          <div style="padding: 30px; text-align: center; color: var(--text-muted); font-size: 12px;">
+            Unable to display executions due to an API error.
+          </div>
         {:else if runs.length === 0}
           <div class="empty-state">
             <div class="empty-icon">⏱</div>
@@ -303,11 +384,12 @@
                 <th>Status</th>
                 <th>Version</th>
                 <th>Created</th>
+                <th style="text-align: right;">Actions</th>
               </tr>
             </thead>
             <tbody>
               {#each runs.slice(0, 5) as run}
-                <tr style="cursor: pointer;" onclick={() => goto(`/runs/${run.id}`)}>
+                <tr style="cursor: pointer;" onclick={() => inspectRun(run.id)}>
                   <td>
                     <strong><code>{run.id.slice(0, 8)}...</code></strong>
                     <div style="font-size: 10px; color: var(--text-muted);">{run.workflowId}</div>
@@ -321,6 +403,25 @@
                   <td style="font-size: 11px; color: var(--text-muted);">
                     {formatDate(run.createdAt)}
                   </td>
+                  <td style="text-align: right;">
+                    <button
+                      class="btn btn-secondary btn-sm"
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        inspectRun(run.id);
+                      }}
+                      title="Inspect live timeline on dashboard"
+                    >
+                      Inspect
+                    </button>
+                    <a
+                      href="/runs/{run.id}"
+                      class="btn btn-secondary btn-sm"
+                      onclick={(e) => e.stopPropagation()}
+                    >
+                      View →
+                    </a>
+                  </td>
                 </tr>
               {/each}
             </tbody>
@@ -329,6 +430,37 @@
       </div>
     </div>
   </div>
+
+  <!-- Live Run Monitoring Panel (Integrated from origin/dev) -->
+  {#if monitoredRun}
+    <div style="margin-top: 24px; position: relative;">
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
+        <h3 style="font-size: 14px; font-weight: 700; color: var(--text-primary); margin: 0;">
+          Live Execution Timeline
+        </h3>
+        <div style="display: flex; gap: 8px;">
+          <a href="/runs/{monitoredRun.id}" class="btn btn-secondary btn-sm">
+            Open Full View ↗
+          </a>
+          <button
+            class="btn btn-secondary btn-sm"
+            onclick={() => {
+              stopRunPolling();
+              monitoredRun = null;
+            }}
+          >
+            ✕ Close
+          </button>
+        </div>
+      </div>
+      <RunPanel run={monitoredRun} error={monitoredRunError} />
+    </div>
+  {:else if monitoredRunError}
+    <div style="margin-top: 24px; padding: 16px; background: #fff0eb; border: 1px solid #ffd4c7; border-radius: 8px; color: #b03814; font-size: 12px; display: flex; align-items: center; justify-content: space-between;">
+      <span>⚠️ {monitoredRunError}</span>
+      <button class="btn btn-secondary btn-sm" onclick={() => (monitoredRunError = null)}>✕</button>
+    </div>
+  {/if}
 </div>
 
 <!-- Create Workflow Modal -->
