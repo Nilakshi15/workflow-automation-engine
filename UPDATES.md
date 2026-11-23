@@ -5,6 +5,19 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-23 — Adopted PR #12 fixes into PR #11 (integration alignment)
+
+- PR #12 (Week 1 integration) carries two fixes that PR #11 did not:
+  the Mongo step-attempt upsert conflict (`kind` was written by both
+  `$set` and `$setOnInsert`, which MongoDB rejects on insert) and a
+  richer cancellation audit payload. Both are adopted here so neither
+  is lost regardless of merge order; the audit payload keeps the
+  existing `status` field and adds `previousStatus`/`newStatus`.
+- Sequencing: PR #12 also contains an earlier snapshot of the worker
+  recovery code. If PR #12 merges first, this branch will be refreshed
+  on top of it (this branch's worker is the newer superset: periodic
+  recovery, structured logging, duplicate-delivery guard).
+
 ## 2026-11-23 — Compensating-run recovery regression (Member 3)
 
 - A worker can crash mid-compensation, leaving a run in `compensating`

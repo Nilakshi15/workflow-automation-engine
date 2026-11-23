@@ -296,7 +296,7 @@ export class MongoWorkflowRepository implements WorkflowRepository {
       { runId, stepId, kind: patch.kind, attempt },
       {
         $set: { tenantId, ...patch, updatedAt: now },
-        $setOnInsert: { _id: randomUUID(), runId, stepId, kind: patch.kind, attempt, createdAt: now },
+        $setOnInsert: { _id: randomUUID(), runId, stepId, attempt, createdAt: now },
       },
       { upsert: true, returnDocument: "after" },
     );
