@@ -1,4 +1,5 @@
-import { Position, type Edge, type Node } from "@xyflow/svelte";
+import { Position } from "@xyflow/system";
+import type { Edge, Node } from "@xyflow/svelte";
 import type { StepKind } from "@workflow/shared";
 
 export type StepNodeData = {

@@ -768,6 +768,21 @@
     box-shadow: 0 0 0 2px var(--accent-subtle);
   }
 
+  .form-input.has-error, .form-select.has-error {
+    border-color: var(--accent-red) !important;
+    background-color: var(--accent-red-subtle) !important;
+  }
+
+  .form-error-msg {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--accent-red);
+    margin-top: 3px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
   .form-hint {
     font-size: 10px;
     color: var(--text-muted);

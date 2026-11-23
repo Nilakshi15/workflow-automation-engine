@@ -16,6 +16,7 @@ import {
   startWorkflowRun,
   updateWorkflow,
   validateWorkflow,
+  ApiError,
   TERMINAL_RUN_STATUSES,
   type RunDetail,
   type ValidationResult,
@@ -23,6 +24,14 @@ import {
 } from "./api";
 import { horizontal, sampleEdges, sampleNodes, type StepNodeData, type WorkflowEdgeData } from "./sample";
 import { getDefaultConfig, type StepDefinition } from "./steps";
+import { validateWorkflowClient, type ClientValidationResult } from "./validation";
+
+export type FlowConnection = Connection | {
+  source: string | null;
+  target: string | null;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
+};
 
 /** Reactive state for the visual workflow editor. */
 export class WorkflowEditor {
@@ -38,6 +47,7 @@ export class WorkflowEditor {
   selectedEdgeId = $state<string | null>(null);
 
   validation = $state<ValidationResult | null>(null);
+  clientValidation = $state<ClientValidationResult | null>(null);
   busy = $state(false);
   saveStatus = $state<"saved" | "unsaved" | "saving" | "error">("saved");
   errorMessage = $state<string | null>(null);
@@ -185,10 +195,28 @@ export class WorkflowEditor {
     this.markDirty();
   }
 
-  /** Connect two nodes */
-  connectNodes(connection: Connection) {
-    if (!connection.source || !connection.target || connection.source === connection.target) {
-      return;
+  /** Connect two nodes with graph contract validation */
+  connectNodes(connection: FlowConnection): boolean {
+    if (!connection.source || !connection.target) {
+      return false;
+    }
+
+    if (connection.source === connection.target) {
+      this.errorMessage = "A step cannot connect to itself (self-loops are not allowed).";
+      return false;
+    }
+
+    const sourceNode = this.nodes.find((n) => n.id === connection.source);
+    const targetNode = this.nodes.find((n) => n.id === connection.target);
+
+    if (!sourceNode || !targetNode) {
+      this.errorMessage = "Cannot connect steps: source or target step not found.";
+      return false;
+    }
+
+    if (targetNode.data.kind === "trigger") {
+      this.errorMessage = "Trigger steps are entry points and cannot receive incoming connections.";
+      return false;
     }
 
     const id = `e-${connection.source}-${connection.target}`;
@@ -197,16 +225,22 @@ export class WorkflowEditor {
         (e) => e.id === id || (e.source === connection.source && e.target === connection.target),
       )
     ) {
-      return;
+      this.errorMessage = `A connection already exists between '${sourceNode.data.label}' and '${targetNode.data.label}'.`;
+      return false;
     }
 
-    const sourceNode = this.nodes.find((n) => n.id === connection.source);
-    const isCondition = sourceNode?.data.kind === "condition";
+    const isCondition = sourceNode.data.kind === "condition";
     const existingFromSource = this.edges.filter((e) => e.source === connection.source);
 
     let branch: "true" | "false" | undefined;
     if (isCondition) {
       const hasTrue = existingFromSource.some((e) => e.data?.branch === "true");
+      const hasFalse = existingFromSource.some((e) => e.data?.branch === "false");
+
+      if (hasTrue && hasFalse) {
+        this.errorMessage = `Condition step '${sourceNode.data.label}' already has both true and false branches.`;
+        return false;
+      }
       branch = hasTrue ? "false" : "true";
     }
 
@@ -220,7 +254,38 @@ export class WorkflowEditor {
     };
 
     this.edges = [...this.edges, newEdge];
+    this.errorMessage = null;
     this.markDirty();
+    return true;
+  }
+
+  /** Reconnect an existing edge to a new source or target handle */
+  reconnectEdge(oldEdge: Edge<WorkflowEdgeData>, newConnection: FlowConnection): boolean {
+    if (!newConnection.source || !newConnection.target) {
+      return false;
+    }
+
+    if (newConnection.source === newConnection.target) {
+      this.errorMessage = "A step cannot connect to itself.";
+      return false;
+    }
+
+    const targetNode = this.nodes.find((n) => n.id === newConnection.target);
+    if (targetNode?.data.kind === "trigger") {
+      this.errorMessage = "Trigger steps cannot receive incoming connections.";
+      return false;
+    }
+
+    // Check if new target would duplicate an existing connection (excluding oldEdge)
+    const otherEdges = this.edges.filter((e) => e.id !== oldEdge.id);
+    if (otherEdges.some((e) => e.source === newConnection.source && e.target === newConnection.target)) {
+      this.errorMessage = "Connection already exists between these steps.";
+      return false;
+    }
+
+    // Remove old edge and add new connection
+    this.edges = otherEdges;
+    return this.connectNodes(newConnection);
   }
 
   /** Select a node */
@@ -328,6 +393,7 @@ export class WorkflowEditor {
 
   clearValidation() {
     this.validation = null;
+    this.clientValidation = null;
     this.errorMessage = null;
     this.nodes = this.nodes.map((node) => ({
       ...node,
@@ -337,6 +403,31 @@ export class WorkflowEditor {
         errorMessage: undefined,
       },
     }));
+  }
+
+  /** Run client-side graph and config validation */
+  validateClient(isPublish = false): ClientValidationResult {
+    const draft = this.toDraft();
+    const result = validateWorkflowClient(draft, { isPublish });
+    this.clientValidation = result;
+
+    const errorNodeMap = new Map<string, string>();
+    for (const issue of result.issues) {
+      if (issue.nodeId && !errorNodeMap.has(issue.nodeId)) {
+        errorNodeMap.set(issue.nodeId, issue.message);
+      }
+    }
+
+    this.nodes = this.nodes.map((node) => ({
+      ...node,
+      data: {
+        ...node.data,
+        hasError: errorNodeMap.has(node.id),
+        errorMessage: errorNodeMap.get(node.id),
+      },
+    }));
+
+    return result;
   }
 
   /** Convert canvas state into backend WorkflowDefinition format */
@@ -367,11 +458,20 @@ export class WorkflowEditor {
     return this.toDefinition();
   }
 
-  /** Validate graph using the backend endpoint */
+  /** Validate graph using client validation + authoritative backend endpoint */
   async validate(): Promise<boolean> {
     this.busy = true;
-    this.clearValidation();
+    this.errorMessage = null;
 
+    // 1. Instant client-side validation
+    const clientResult = this.validateClient(false);
+    if (clientResult.hasErrors) {
+      this.busy = false;
+      this.errorMessage = clientResult.errors[0].message;
+      return false;
+    }
+
+    // 2. Authoritative backend validation
     try {
       const def = this.toDefinition();
       const res = await validateWorkflow(def);
@@ -398,6 +498,32 @@ export class WorkflowEditor {
 
       return res.valid;
     } catch (err) {
+      if (err instanceof ApiError && err.errors && err.errors.length > 0) {
+        this.validation = {
+          valid: false,
+          issues: err.errors.map((e) => ({
+            code: (e.code as any) ?? "invalid_workflow_graph",
+            message: e.message,
+            nodeId: e.nodeId,
+            edgeId: e.edgeId,
+          })),
+        };
+        const errorNodes = new Set(err.errors.map((i) => i.nodeId).filter(Boolean));
+        const issueByNode = new Map<string, string>();
+        for (const issue of err.errors) {
+          if (issue.nodeId && !issueByNode.has(issue.nodeId)) {
+            issueByNode.set(issue.nodeId, issue.message);
+          }
+        }
+        this.nodes = this.nodes.map((node) => ({
+          ...node,
+          data: {
+            ...node.data,
+            hasError: errorNodes.has(node.id),
+            errorMessage: issueByNode.get(node.id),
+          },
+        }));
+      }
       this.errorMessage = err instanceof Error ? err.message : "Validation error.";
       return false;
     } finally {
@@ -407,6 +533,7 @@ export class WorkflowEditor {
 
   /** Save current state as draft to backend */
   async saveDraft(): Promise<boolean> {
+    if (this.busy && this.saveStatus === "saving") return false;
     this.busy = true;
     this.saveStatus = "saving";
     this.errorMessage = null;
@@ -441,25 +568,60 @@ export class WorkflowEditor {
     }
   }
 
-  /** Publish an immutable version */
+  /** Publish an immutable version with client and authoritative backend validation */
   async publish(): Promise<{ versionNumber: number } | null> {
+    if (this.busy) return null;
     this.busy = true;
     this.errorMessage = null;
 
     try {
-      // 1. Ensure draft is saved first (contract 4.6)
+      // 1. Client-side validation: must have valid DAG, trigger, required configs
+      const clientCheck = this.validateClient(true);
+      if (!clientCheck.valid) {
+        this.errorMessage = clientCheck.errors[0]?.message ?? "Workflow validation failed. Please fix errors before publishing.";
+        return null;
+      }
+
+      // 2. Ensure draft is saved first (contract 4.6)
       const saved = await this.saveDraft();
       if (!saved || !this.id) {
         return null;
       }
 
-      // 2. Publish version
+      // 3. Publish version via backend endpoint
       const result = await publishWorkflow(this.id);
       this.status = result.workflow.status;
       this.latestVersion = result.version.versionNumber;
       this.saveStatus = "saved";
+      this.clearValidation();
       return { versionNumber: result.version.versionNumber };
     } catch (err) {
+      if (err instanceof ApiError && err.status === 422 && err.errors.length > 0) {
+        this.validation = {
+          valid: false,
+          issues: err.errors.map((e) => ({
+            code: (e.code as any) ?? "invalid_workflow_graph",
+            message: e.message,
+            nodeId: e.nodeId,
+            edgeId: e.edgeId,
+          })),
+        };
+        const errorNodes = new Set(err.errors.map((i) => i.nodeId).filter(Boolean));
+        const issueByNode = new Map<string, string>();
+        for (const issue of err.errors) {
+          if (issue.nodeId && !issueByNode.has(issue.nodeId)) {
+            issueByNode.set(issue.nodeId, issue.message);
+          }
+        }
+        this.nodes = this.nodes.map((node) => ({
+          ...node,
+          data: {
+            ...node.data,
+            hasError: errorNodes.has(node.id),
+            errorMessage: issueByNode.get(node.id),
+          },
+        }));
+      }
       this.errorMessage = err instanceof Error ? err.message : "Failed to publish workflow.";
       return null;
     } finally {
