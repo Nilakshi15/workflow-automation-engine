@@ -16,9 +16,11 @@ import {
   startWorkflowRun,
   updateWorkflow,
   validateWorkflow,
+  cancelRun,
   ApiError,
   TERMINAL_RUN_STATUSES,
   type RunDetail,
+  type StepExecutionDetail,
   type ValidationResult,
   type WorkflowDetail,
 } from "./api";
@@ -54,9 +56,38 @@ export class WorkflowEditor {
 
   /** Latest run detail, polled every 2s until terminal (API contract Section 8). */
   run = $state<RunDetail | null>(null);
+  activeRunId = $state<string | null>(null);
+  lastIdempotencyKey = $state<string | null>(null);
+  isPolling = $state(false);
 
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private pollInFlight = false;
+  private pollSequence = 0;
+  private visibilityHandler: (() => void) | null = null;
   private mutationCounter = 0;
+
+  /**
+   * Execution state mapping keyed by step nodeId.
+   * Completely decoupled from editable workflow graph state to avoid mutating
+   * node configuration, positions, or saved workflow data.
+   */
+  get stepExecutionMap(): Map<string, StepExecutionDetail> {
+    const map = new Map<string, StepExecutionDetail>();
+    if (this.run?.steps) {
+      for (const step of this.run.steps) {
+        map.set(step.nodeId, step);
+      }
+    }
+    return map;
+  }
+
+  getStepExecution(nodeId: string): StepExecutionDetail | undefined {
+    return this.stepExecutionMap.get(nodeId);
+  }
+
+  getStepStatus(nodeId: string): StepExecutionDetail["status"] | undefined {
+    return this.stepExecutionMap.get(nodeId)?.status;
+  }
 
   // Compatibility getters/setters for workflowId and actionError
   get workflowId(): string | null {
@@ -129,6 +160,8 @@ export class WorkflowEditor {
     this.saveStatus = "saved";
     this.errorMessage = null;
     this.run = null;
+    this.activeRunId = null;
+    this.lastIdempotencyKey = null;
     this.mutationCounter++;
   }
 
@@ -147,6 +180,8 @@ export class WorkflowEditor {
     this.saveStatus = "unsaved";
     this.errorMessage = null;
     this.run = null;
+    this.activeRunId = null;
+    this.lastIdempotencyKey = null;
     this.mutationCounter++;
   }
 
@@ -629,12 +664,26 @@ export class WorkflowEditor {
     }
   }
 
-  /** Start a run for the current published workflow and monitor its execution */
-  async startWorkflowRun(versionNumber?: number): Promise<string | null> {
-    // If not yet published, attempt to publish first (contract 4.6 & origin/dev flow)
-    if (this.latestVersion === null) {
-      const published = await this.publish();
-      if (!published) return null;
+  /**
+   * Start a run for the current published workflow and monitor its execution.
+   * Requirements (Week 3 Section 3):
+   * - Start runs only from published workflows.
+   * - Use actual published workflow version.
+   * - Include required Idempotency-Key header.
+   * - Reuse the same key when retrying the same logical request.
+   * - Generate a new unique key for separate requests.
+   * - Prevent accidental double submissions while request is in progress.
+   */
+  async startWorkflowRun(
+    options: { versionNumber?: number; idempotencyKey?: string; isRetry?: boolean } | number = {},
+  ): Promise<string | null> {
+    if (this.busy) return null;
+
+    const opts = typeof options === "number" ? { versionNumber: options } : options;
+
+    if (this.latestVersion === null || this.latestVersion === 0) {
+      this.errorMessage = "Workflow must be published before starting a run.";
+      return null;
     }
 
     if (!this.id) {
@@ -645,12 +694,25 @@ export class WorkflowEditor {
     this.busy = true;
     this.errorMessage = null;
 
+    // Idempotency: Reuse stable key on retry of the same logical request, generate new key otherwise
+    let idempotencyKey: string;
+    if (opts.idempotencyKey) {
+      idempotencyKey = opts.idempotencyKey;
+    } else if (opts.isRetry && this.lastIdempotencyKey) {
+      idempotencyKey = this.lastIdempotencyKey;
+    } else {
+      idempotencyKey = crypto.randomUUID();
+    }
+    this.lastIdempotencyKey = idempotencyKey;
+
     try {
-      const idempotencyKey = crypto.randomUUID();
+      const versionNumber = opts.versionNumber ?? this.latestVersion;
       const runSummary = await startWorkflowRun(this.id, {
-        versionNumber: versionNumber ?? (this.latestVersion || undefined),
+        versionNumber,
         idempotencyKey,
       });
+
+      this.activeRunId = runSummary.id;
 
       // Fetch full initial run details and schedule polling
       try {
@@ -663,7 +725,7 @@ export class WorkflowEditor {
         };
       }
 
-      this.schedulePoll();
+      this.startPolling();
       return runSummary.id;
     } catch (err) {
       this.errorMessage = err instanceof Error ? err.message : "Failed to start workflow run.";
@@ -673,35 +735,152 @@ export class WorkflowEditor {
     }
   }
 
-  /** Alias for startWorkflowRun to preserve caller compatibility */
-  async runWorkflow(versionNumber?: number): Promise<string | null> {
-    return this.startWorkflowRun(versionNumber);
+  /** Retries the last logical run request using the preserved idempotency key */
+  async retryLastRun(): Promise<string | null> {
+    if (!this.lastIdempotencyKey) {
+      return this.startWorkflowRun();
+    }
+    return this.startWorkflowRun({ isRetry: true, idempotencyKey: this.lastIdempotencyKey });
   }
 
-  /** Polls run details every 2s until a terminal status is reached (contract Section 8) */
-  private schedulePoll() {
+  /** Alias for startWorkflowRun to preserve caller compatibility */
+  async runWorkflow(versionNumber?: number): Promise<string | null> {
+    return this.startWorkflowRun(versionNumber !== undefined ? { versionNumber } : {});
+  }
+
+  /**
+   * Start live execution updates via 2-second periodic polling (contract Section 8).
+   * Implements no overlapping requests, stale response protection, inactive page handling,
+   * and terminal-state detection.
+   */
+  startPolling() {
     this.stopPolling();
     if (!this.run || TERMINAL_RUN_STATUSES.has(this.run.status)) return;
 
+    this.isPolling = true;
+    this.setupVisibilityListener();
+    this.scheduleNextPoll();
+  }
+
+  private scheduleNextPoll() {
+    if (this.pollTimer) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
+
+    if (!this.run || TERMINAL_RUN_STATUSES.has(this.run.status)) {
+      this.stopPolling();
+      return;
+    }
+
     this.pollTimer = setTimeout(async () => {
-      try {
-        if (this.run) {
-          this.run = await getRun(this.run.id);
-        }
-      } catch (error) {
-        this.errorMessage =
-          error instanceof Error ? error.message : "Failed to update run status.";
+      // Inactive-page handling: pause polling cycle when tab is hidden
+      if (typeof document !== "undefined" && document.hidden) {
+        this.scheduleNextPoll();
         return;
       }
-      this.schedulePoll();
+
+      // No overlapping requests
+      if (this.pollInFlight) {
+        this.scheduleNextPoll();
+        return;
+      }
+
+      this.pollInFlight = true;
+      const currentSeq = ++this.pollSequence;
+
+      try {
+        if (this.run) {
+          const updated = await getRun(this.run.id);
+          // Stale-response protection: discard if an out-of-order earlier poll or newer request intervened
+          if (currentSeq >= this.pollSequence && this.run && this.run.id === updated.id) {
+            this.run = updated;
+            if (TERMINAL_RUN_STATUSES.has(updated.status)) {
+              this.stopPolling();
+              return;
+            }
+          }
+        }
+      } catch {
+        // Temporary network failure: retain run state, do not overwrite with empty or fail destructively
+      } finally {
+        this.pollInFlight = false;
+      }
+
+      this.scheduleNextPoll();
     }, 2000);
   }
 
-  /** Stops polling timer to prevent leaks */
+  /** Manual refresh of current run status */
+  async refreshRun(): Promise<RunDetail | null> {
+    if (!this.run?.id) return null;
+    const currentSeq = ++this.pollSequence;
+
+    try {
+      const updated = await getRun(this.run.id);
+      if (currentSeq >= this.pollSequence && this.run && this.run.id === updated.id) {
+        this.run = updated;
+        if (TERMINAL_RUN_STATUSES.has(updated.status)) {
+          this.stopPolling();
+        }
+      }
+      return updated;
+    } catch (err) {
+      this.errorMessage = err instanceof Error ? err.message : "Failed to refresh run status.";
+      return null;
+    }
+  }
+
+  /** Request cancellation of current active run */
+  async cancelCurrentRun(): Promise<boolean> {
+    if (!this.run || TERMINAL_RUN_STATUSES.has(this.run.status) || this.run.cancelRequested) {
+      return false;
+    }
+
+    try {
+      const summary = await cancelRun(this.run.id);
+      if (this.run) {
+        this.run = {
+          ...this.run,
+          cancelRequested: summary.cancelRequested,
+          status: summary.status,
+        };
+      }
+      await this.refreshRun();
+      return true;
+    } catch (err) {
+      this.errorMessage = err instanceof Error ? err.message : "Failed to cancel run.";
+      return false;
+    }
+  }
+
+  /** Setup listener to pause polling when page is hidden and resume immediately when visible */
+  private setupVisibilityListener() {
+    if (typeof document === "undefined" || this.visibilityHandler) return;
+
+    this.visibilityHandler = () => {
+      if (!document.hidden && this.run && !TERMINAL_RUN_STATUSES.has(this.run.status)) {
+        this.refreshRun().then(() => {
+          this.scheduleNextPoll();
+        });
+      }
+    };
+
+    document.addEventListener("visibilitychange", this.visibilityHandler);
+  }
+
+  /** Stops polling timer and cleans up listeners */
   stopPolling() {
     if (this.pollTimer) {
       clearTimeout(this.pollTimer);
       this.pollTimer = null;
+    }
+    this.isPolling = false;
+    this.pollInFlight = false;
+
+    if (typeof document !== "undefined" && this.visibilityHandler) {
+      document.removeEventListener("visibilitychange", this.visibilityHandler);
+      this.visibilityHandler = null;
     }
   }
 

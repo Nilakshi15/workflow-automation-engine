@@ -1,12 +1,15 @@
 <script lang="ts">
   import { Background, Controls, MiniMap, SvelteFlow, type Connection, type Edge } from "@xyflow/svelte";
   import type { WorkflowEditor } from "$lib/editor.svelte";
+  import { setContext } from "svelte";
   import NodeInspector from "./NodeInspector.svelte";
   import WorkflowStepNode from "./WorkflowStepNode.svelte";
   import ValidationPanel from "./ValidationPanel.svelte";
 
   type Props = { editor: WorkflowEditor };
   let { editor }: Props = $props();
+
+  setContext("getEditor", () => editor);
 
   const nodeTypes = {
     default: WorkflowStepNode,

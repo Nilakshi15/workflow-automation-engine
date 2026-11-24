@@ -27,6 +27,8 @@
   let monitoredRun = $state<RunDetail | null>(null);
   let monitoredRunError = $state<string | null>(null);
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
+  let pollInFlight = false;
+  let pollSeq = 0;
 
   // Create workflow modal
   let showCreateModal = $state(false);
@@ -65,8 +67,26 @@
     if (!monitoredRun || TERMINAL_RUN_STATUSES.has(monitoredRun.status)) return;
 
     pollTimer = setTimeout(async () => {
+      if (typeof document !== "undefined" && document.hidden) {
+        scheduleRunPoll(runId);
+        return;
+      }
+      if (pollInFlight) {
+        scheduleRunPoll(runId);
+        return;
+      }
+      pollInFlight = true;
+      const currentSeq = ++pollSeq;
+
       try {
-        monitoredRun = await getRun(runId);
+        const updated = await getRun(runId);
+        if (currentSeq >= pollSeq && monitoredRun?.id === runId) {
+          monitoredRun = updated;
+          if (TERMINAL_RUN_STATUSES.has(updated.status)) {
+            stopRunPolling();
+            return;
+          }
+        }
         // Refresh dashboard runs table quietly
         listRuns({ limit: 10 }).then((res) => {
           runs = res.runs;
@@ -74,6 +94,8 @@
       } catch (err) {
         monitoredRunError = err instanceof Error ? err.message : "Failed to poll run.";
         return;
+      } finally {
+        pollInFlight = false;
       }
       scheduleRunPoll(runId);
     }, 2000);

@@ -288,6 +288,8 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
     return compensate();
   }
 
+  // Honour cancellation requested while the final step was executing.
+  if (await cancellationRequested()) return cancelRun();
   await transitionRun("succeeded");
   return "succeeded";
 }
