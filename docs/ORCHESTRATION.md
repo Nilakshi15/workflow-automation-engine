@@ -5,10 +5,11 @@ and the retry/backoff policy. Code lives in `apps/worker/src/`:
 
 | File | What it owns |
 |---|---|
-| `state.ts` | Run and step-attempt state machines (legal transitions) |
+| `orchestrator.ts` | Run-level DAG execution engine: traversal, branching, retry, cancellation, compensation, resume |
+| `state.ts` | Run and step state machines (legal transitions); status enums live in `@workflow/shared` |
 | `handlers.ts` | Registered step handlers — the only code a workflow can invoke |
 | `backoff.ts` | Bounded exponential backoff and the retry decision |
-| `main.ts` | BullMQ consumer wiring the three together |
+| `main.ts` | BullMQ consumer: connects MongoDB, runs `ensureIndexes`, feeds `{ runId, tenantId }` jobs to the orchestrator |
 
 ## Status names
 
@@ -75,9 +76,42 @@ Delivery is at-least-once, so a job may run twice. Every attempt is keyed by
 persistence layer stores that key as unique (see `docs/DATA_MODEL.md`) so a
 duplicate delivery updates the same attempt instead of duplicating work.
 
+## Run-level execution (API Contract v1.1 Section 5.2)
+
+The worker consumes one job per run — `{ runId, tenantId }` — not per-step
+payloads. `main.ts` connects to MongoDB via `@workflow/data`
+(`connectWorkflowRepository`, which runs `ensureIndexes`) and configures
+BullMQ with `lockDuration: 120000` / `lockRenewTime: 30000` so long `wait`
+steps do not cause false stalled-job redeliveries.
+
+`executeRun()` in `orchestrator.ts` then:
+
+1. Loads the run and its immutable published version, tenant-scoped.
+2. Restores resume state from persisted step states/attempts: steps
+   already `succeeded`/`skipped` are never re-executed, so duplicate
+   deliveries and worker restarts are safe.
+3. Walks the DAG in topological order. A step runs when at least one
+   incoming edge is live (source succeeded; for `condition` sources the
+   edge `branch` must match the condition result). Unreachable steps are
+   marked `skipped`, transitively.
+4. Runs each step through the handler registry with up to
+   `DEFAULT_RETRY_POLICY.maxAttempts` (3) attempts, applying
+   `computeBackoffDelayMs` between attempts and persisting every attempt
+   (`kind: "execute"`, status, timestamps, `error: { message }`).
+   Every status write is guarded by `assertRunTransition` /
+   `assertStepTransition`.
+5. Polls `cancelRequested` before each step and before each retry; at
+   that safe boundary the run becomes `cancelled` (Section 5.5/D7).
+6. On terminal step failure, transitions to `compensating` and invokes
+   `compensate()` on already-succeeded steps in reverse execution order,
+   persisting `kind: "compensate"` attempts. All succeed -> `compensated`;
+   a compensation failure (or nothing compensable) -> `failed` (Section 6).
+
 ## What is not built yet
 
-- Persisting runs/attempts and enforcing transitions against MongoDB (Week 3).
-- Topological DAG traversal of a published version inside the worker.
-- Real HTTP calls and real compensation side effects.
-- Worker-restart recovery of unfinished runs (Week 4).
+- Real HTTP calls and real compensation side effects (handlers remain
+  deterministic simulations for the demo).
+- API run endpoints that create runs and enqueue `{ runId, tenantId }`
+  jobs (Member 2, Week 3) — until then runs can be created through
+  `@workflow/data` and enqueued manually.
+- Live-Mongo/Redis integration tests under Docker Compose.

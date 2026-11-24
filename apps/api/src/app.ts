@@ -1,11 +1,28 @@
 import express from "express";
-import { workflowRouter } from "./workflows/routes.js";
+import { InMemoryWorkflowRepository } from "@workflow/data";
+import { createRunsRouter, createWorkflowRouter, type ApiDependencies } from "./workflows/routes.js";
 
-export function createApp() {
+/**
+ * Create the Express app. Dependencies are injectable for tests: by
+ * default an in-memory repository and a logging enqueue are used, while
+ * server.ts injects the MongoDB repository and the real BullMQ queue.
+ */
+export function createApp(deps?: Partial<ApiDependencies>) {
+  const dependencies: ApiDependencies = {
+    repository: deps?.repository ?? new InMemoryWorkflowRepository(),
+    enqueueRun:
+      deps?.enqueueRun ??
+      (async ({ runId, tenantId }) => {
+        console.log(`Enqueued run ${runId} for tenant ${tenantId} (in-memory dev mode)`);
+      }),
+    authMode: deps?.authMode ?? "header",
+  };
+
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: "256kb" }));
-  app.use("/api/workflows", workflowRouter);
+  app.use("/api/workflows", createWorkflowRouter(dependencies));
+  app.use("/api/runs", createRunsRouter(dependencies));
 
   app.get("/health/live", (_request, response) => {
     response.status(200).json({ status: "ok" });

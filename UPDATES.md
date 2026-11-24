@@ -5,6 +5,104 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-14 — Frontend publish & run flow (canvas -> API -> timeline)
+
+Branch: `feat/web-publish-run-flow`
+
+- `apps/web/src/lib/api.ts`: workflow/run client for contract Sections
+  4-5 (create/save/publish/start-run/get-run/cancel) with the Section 7
+  `ApiError` shape and D4 demo tenant headers (`demo-tenant`/`demo-user`).
+- `editor.svelte.ts`: save draft (create then PUT), publish (saves first,
+  per contract 4.6), start run (publishes if needed, one Idempotency-Key
+  per click), and 2-second polling of the run until a terminal status
+  (Section 8). Definitions now send node `label`/`position` (D2).
+- UI: Save draft / Publish / Run workflow buttons in the heading (draft
+  badge shows `Published v<n>`), new `RunPanel` timeline component
+  showing run status and per-step attempts.
+- Live smoke test: API server (in-memory fallback) — health, validate,
+  create, publish v1 verified over HTTP; non-member correctly got 403.
+
+## 2026-11-13 — Week 2: tenant context with membership verification (Member 4)
+
+Branch: `feat/week2-tenant-context`
+
+- `@workflow/data`: organizations/memberships repository methods
+  (create/get/list, unique per tenant+user) and `seedDemoTenant()`
+  (`demo-tenant` / `demo-user`, owner) for contract D4 local development.
+- API: tenant middleware now supports `authMode: "dev"` — requires
+  `X-Tenant-Id` + `X-User-Id` and verifies membership in the data layer
+  (401 missing identity, 403 non-member). `server.ts` defaults to dev
+  mode and seeds the demo tenant; `AUTH_MODE=header` keeps the trusted
+  header-only behaviour used by tests.
+- Week 1 verified before starting (see README/UPDATES history): contracts,
+  schemas, and worker execution/orchestration/retry/compensation are
+  implemented and covered by tests (56 passing at audit time).
+- Still external: GitHub branch protection must be enabled by the repo
+  owner (no admin access from this account).
+
+## 2026-11-13 — Workflow & run API endpoints (API Contract v1.1)
+
+Branch: `feat/api-workflow-runs`
+
+### Added
+
+- API routes (Sections 4-5): `POST/GET /api/workflows`, `GET/PUT
+  /api/workflows/:id`, `POST /api/workflows/:id/publish`, `POST
+  /api/workflows/:id/runs` (Idempotency-Key required; 202 created, 200
+  on repeat, 409 unpublished), `GET /api/runs` (limit/cursor),
+  `GET /api/runs/:id` (timeline with steps + attempts in execution
+  order), `POST /api/runs/:id/cancel` (sets `cancelRequested`; 409 if
+  terminal).
+- Single contract error body (Section 7) for all routes including
+  validate (400 `invalid_request`, 422 `invalid_workflow_graph` with
+  issue `nodeId`/`edgeId`); frontend client updated to parse it.
+- Tenant context: `X-Tenant-Id` header required (401 without it, D4 dev
+  stand-in); all data access via `@workflow/data`, cross-tenant = 404.
+- `server.ts` wires the Mongo repository + BullMQ queue (`jobId = runId`
+  enqueue dedupe) with an in-memory fallback warning when Mongo is down.
+- `packages/shared`: `topologicalOrder()` helper (worker + timeline
+  share it); data: `getRunByIdempotencyKey`.
+- API tests: lifecycle, tenant isolation, publish 422, run idempotency,
+  timeline, cancellation, 409 unpublished — repo total now 56 tests.
+
+## 2026-11-13 — End-to-end execution engine (Member 3, API Contract v1.1)
+
+Branch: `feat/worker-orchestration-engine`
+
+### Added
+
+- `apps/worker/src/orchestrator.ts` — run-level DAG execution: topological
+  traversal, condition branching with transitive `skipped`, retries (3
+  attempts, backoff) with every attempt persisted, cooperative
+  cancellation via `cancelRequested`, reverse-order compensation
+  (`compensated` vs `failed`), and idempotent resume (succeeded/skipped
+  steps never re-executed). All status writes go through the state
+  machines in `state.ts`.
+- Tests for the orchestrator: happy path, condition branching, transient
+  retry recovery, compensation success and failure, mid-run cancellation,
+  restart/duplicate-delivery resume, tenant isolation (repo total now 51).
+
+### Changed
+
+- `packages/shared`: status enums (`RUN/STEP/ATTEMPT/WORKFLOW`) are now
+  the single source of truth; `node.type` validates against `STEP_KINDS`;
+  edges accept optional `branch`; nodes accept optional `label`/`position`;
+  added `workflowDraftSchema` (zero-node drafts, D3) and `WorkflowNode`/
+  `WorkflowEdge` type exports.
+- `apps/worker/src/main.ts`: consumes `{ runId, tenantId }` jobs
+  (contract 5.2) instead of per-step payloads; connects MongoDB via
+  `connectWorkflowRepository` (`ensureIndexes` on startup); BullMQ
+  `lockDuration 120000` / `lockRenewTime 30000`.
+- `handlers.ts`: `compensate()` performs concrete simulated undo actions
+  (`cancel_http_side_effect`, named `compensationAction`) and supports
+  simulated compensation failure (`compensateShouldFail`).
+- `packages/data`: attempts persist `kind: execute|compensate` with
+  attempt-scoped status and `error: { message }`, unique key is now
+  `(runId, stepId, kind, attempt)`; runs carry `cancelRequested` and
+  `error`; new `step_states` persistence for the timeline/resume;
+  `requestRunCancellation`; `connectWorkflowRepository` helper.
+- Root `postinstall` also builds `@workflow/data`.
+
 ## 2026-11-12 — Merged to `dev` + README "What we have done now"
 
 - PRs #1 (orchestration foundation) and #2 (tenant-scoped persistence)

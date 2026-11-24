@@ -93,9 +93,9 @@ test("duplicate step deliveries update one attempt (runId + stepId + attempt)", 
     workflowId: workflow.id, version: 1, idempotencyKey: "k-1",
   });
 
-  await repo.upsertStepAttempt(TENANT_A, run.id, "charge", 1, { status: "running" });
+  await repo.upsertStepAttempt(TENANT_A, run.id, "charge", 1, { kind: "execute", status: "running" });
   const updated = await repo.upsertStepAttempt(TENANT_A, run.id, "charge", 1, {
-    status: "succeeded", output: { receipt: "r-1" },
+    kind: "execute", status: "succeeded", output: { receipt: "r-1" },
   });
   const attempts = await repo.listStepAttempts(TENANT_A, run.id);
   assert.equal(attempts.length, 1);
@@ -103,10 +103,10 @@ test("duplicate step deliveries update one attempt (runId + stepId + attempt)", 
   assert.equal(attempts[0].status, "succeeded");
 
   // A retry is a new attempt number, and tenant B sees nothing of this run.
-  await repo.upsertStepAttempt(TENANT_A, run.id, "charge", 2, { status: "running" });
+  await repo.upsertStepAttempt(TENANT_A, run.id, "charge", 2, { kind: "execute", status: "running" });
   assert.equal((await repo.listStepAttempts(TENANT_A, run.id)).length, 2);
   assert.deepEqual(await repo.listStepAttempts(TENANT_B, run.id), []);
-  assert.equal(await repo.upsertStepAttempt(TENANT_B, run.id, "charge", 1, { status: "running" }), null);
+  assert.equal(await repo.upsertStepAttempt(TENANT_B, run.id, "charge", 1, { kind: "execute", status: "running" }), null);
 });
 
 test("run status updates and audit events stay tenant-scoped", async () => {
@@ -132,6 +132,54 @@ test("invalid definitions are rejected on write", async () => {
   const repo = new InMemoryWorkflowRepository();
   await assert.rejects(
     () => repo.createWorkflow(TENANT_A, "Bad", { name: "", nodes: [], edges: [] }),
-    /Invalid workflow definition/,
+    /Invalid workflow (definition|draft)/,
   );
+});
+
+test("attempts separate execute and compensate kinds (contract 5.4)", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const { workflow } = await workflowWithVersion(repo, TENANT_A);
+  const { run } = await repo.createRun(TENANT_A, { workflowId: workflow.id, version: 1, idempotencyKey: "k-comp" });
+  assert.equal(run.cancelRequested, false);
+  assert.equal(run.error, null);
+
+  await repo.upsertStepAttempt(TENANT_A, run.id, "charge", 1, { kind: "execute", status: "succeeded" });
+  const comp = await repo.upsertStepAttempt(TENANT_A, run.id, "charge", 1, {
+    kind: "compensate", status: "succeeded", output: { compensated: true },
+  });
+  assert.equal(comp?.kind, "compensate");
+  assert.equal((await repo.listStepAttempts(TENANT_A, run.id)).length, 2);
+});
+
+test("step states and cancellation requests persist per tenant", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const { workflow } = await workflowWithVersion(repo, TENANT_A);
+  const { run } = await repo.createRun(TENANT_A, { workflowId: workflow.id, version: 1, idempotencyKey: "k-state" });
+
+  await repo.recordStepStatus(TENANT_A, run.id, "charge", "custom_task", "succeeded", "Charge payment");
+  await repo.recordStepStatus(TENANT_A, run.id, "charge", "custom_task", "compensated", "Charge payment");
+  const states = await repo.listStepStates(TENANT_A, run.id);
+  assert.equal(states.length, 1);
+  assert.equal(states[0].status, "compensated");
+  assert.deepEqual(await repo.listStepStates(TENANT_B, run.id), []);
+  assert.equal(await repo.recordStepStatus(TENANT_B, run.id, "x", "wait", "running"), null);
+
+  assert.equal(await repo.requestRunCancellation(TENANT_B, run.id), null);
+  const requested = await repo.requestRunCancellation(TENANT_A, run.id);
+  assert.equal(requested?.cancelRequested, true);
+  // Status only becomes cancelled when the worker stops at a safe point.
+  assert.equal(requested?.status, "pending");
+});
+
+test("organizations, memberships, and demo tenant seeding", async () => {
+  const { seedDemoTenant, DEMO_TENANT_ID, DEMO_USER_ID } = await import("./seed.js");
+  const repo = new InMemoryWorkflowRepository();
+  await seedDemoTenant(repo);
+  await seedDemoTenant(repo); // idempotent
+  assert.equal((await repo.getOrganization(DEMO_TENANT_ID))?.name, "Demo Organization");
+  const membership = await repo.getMembership(DEMO_TENANT_ID, DEMO_USER_ID);
+  assert.equal(membership?.role, "owner");
+  assert.equal((await repo.listMemberships(DEMO_TENANT_ID)).length, 1);
+  assert.equal(await repo.getMembership(DEMO_TENANT_ID, "stranger"), null);
+  assert.equal(await repo.getMembership("other-tenant", DEMO_USER_ID), null);
 });

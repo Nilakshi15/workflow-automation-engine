@@ -7,26 +7,12 @@
  * `pending -> succeeded` fails loudly instead of corrupting run history.
  */
 
-export const RUN_STATUSES = [
-  "pending",
-  "running",
-  "succeeded",
-  "failed",
-  "compensating",
-  "compensated",
-  "cancelled",
-] as const;
-export type RunStatus = (typeof RUN_STATUSES)[number];
-
-export const STEP_STATUSES = [
-  "pending",
-  "running",
-  "succeeded",
-  "failed",
-  "compensated",
-  "skipped",
-] as const;
-export type StepStatus = (typeof STEP_STATUSES)[number];
+/**
+ * Status enums are defined once in @workflow/shared (API Contract v1.1
+ * Section 6) and re-exported here; this module owns the transitions.
+ */
+export { RUN_STATUSES, STEP_STATUSES, type RunStatus, type StepStatus } from "@workflow/shared";
+import type { RunStatus, StepStatus } from "@workflow/shared";
 
 /** Allowed next states for a workflow run. Terminal states map to []. */
 export const RUN_TRANSITIONS: Record<RunStatus, readonly RunStatus[]> = {
