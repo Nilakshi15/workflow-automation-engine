@@ -40,6 +40,15 @@ export interface ExecuteRunOptions {
   now?: () => Date;
   /** Structured logger; defaults to a no-op so library use stays quiet. */
   logger?: StructuredLogger;
+  /**
+   * Maximum wall-clock duration of one run, measured from when execution
+   * first started (the persisted `startedAt` on resume). Checked at the
+   * same safe boundaries as cancellation — before each step and before
+   * each retry. On expiry the run compensates what it already did and
+   * ends `compensated` (or `failed` when there is nothing to undo).
+   * Defaults to DEFAULT_MAX_RUN_DURATION_MS.
+   */
+  maxRunDurationMs?: number;
 }
 
 export type ExecuteRunOutcome =
@@ -50,6 +59,9 @@ export type ExecuteRunOutcome =
   | "already-terminal";
 
 const TERMINAL = new Set(["succeeded", "failed", "compensated", "cancelled"]);
+
+/** Default per-run execution deadline: 10 minutes. */
+export const DEFAULT_MAX_RUN_DURATION_MS = 10 * 60_000;
 
 function realSleep(ms: number): Promise<void> {
   return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
@@ -168,6 +180,21 @@ async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRu
     return "cancelled";
   };
 
+  // Run deadline: anchored at the persisted start time so a resumed run
+  // keeps its original budget instead of getting a fresh one. A pending
+  // run starts its clock now (queue wait is not execution time).
+  const maxRunDurationMs = options.maxRunDurationMs ?? DEFAULT_MAX_RUN_DURATION_MS;
+  const startedAnchor = run.status === "pending" ? now() : (run.startedAt ?? run.createdAt);
+  const deadlineAt = startedAnchor.getTime() + maxRunDurationMs;
+  const deadlineExceeded = (): boolean => now().getTime() > deadlineAt;
+  const failByDeadline = async (): Promise<ExecuteRunOutcome> => {
+    const message = `Run exceeded maximum duration of ${maxRunDurationMs}ms.`;
+    await repo.updateRunStatus(tenantId, runId, "running", { error: { message } }).catch(() => null);
+    await audit("run.deadline_exceeded", { maxRunDurationMs });
+    log.error("run.deadline_exceeded", { maxRunDurationMs });
+    return compensate();
+  };
+
   // pending -> running (a resumed run is already running).
   if (run.status === "pending") await transitionRun("running");
   else if (run.status === "failed" || run.status === "compensating") {
@@ -282,6 +309,8 @@ async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRu
 
     // Cooperative cancellation: check at the safe boundary before the step.
     if (await cancellationRequested()) return cancelRun();
+    // Deadline: same safe boundary — never start a step out of budget.
+    if (deadlineExceeded()) return failByDeadline();
 
     const handler = getHandler(node.type, registry); // throws if unregistered
     await setStepStatus(node, "running");
@@ -296,6 +325,7 @@ async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRu
       if (attemptNo > priorAttempts + 1) {
         // Check cancellation before each retry as well (contract 5.5/D7).
         if (await cancellationRequested()) return cancelRun();
+        if (deadlineExceeded()) return failByDeadline();
         await sleep(computeBackoffDelayMs(attemptNo - 1, policy));
       }
       const startedAt = now();

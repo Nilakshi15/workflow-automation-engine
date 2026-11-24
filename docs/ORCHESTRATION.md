@@ -154,3 +154,10 @@ latency), so the retry/backoff policy applies to slow upstreams.
 Recovery also covers runs stranded mid-compensation: a recovered
 `compensating` run resumes undoing the remaining steps only — steps
 already compensated are skipped and no step is re-executed.
+
+Runs have a wall-clock deadline (`RUN_DEADLINE_MS`, default 10 min),
+anchored at the persisted start time so resumed runs keep their
+budget. It is checked before each step and each retry; on expiry the
+run compensates completed steps and ends `compensated` (or `failed`
+when there is nothing to undo), auditing `run.deadline_exceeded`.
+Compensation itself is always allowed to finish.

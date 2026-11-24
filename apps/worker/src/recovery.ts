@@ -23,7 +23,7 @@ export type RecoveryResult = {
 
 export async function recoverStaleRuns(
   repository: WorkflowRepository,
-  options: { staleAfterMs?: number; now?: () => Date; logger?: StructuredLogger } = {},
+  options: { staleAfterMs?: number; now?: () => Date; logger?: StructuredLogger; maxRunDurationMs?: number } = {},
 ): Promise<RecoveryResult[]> {
   const staleAfterMs = options.staleAfterMs ?? 60_000;
   const now = options.now ?? (() => new Date());
@@ -41,7 +41,7 @@ export async function recoverStaleRuns(
           payload: { status: run.status, updatedAt: run.updatedAt.toISOString() },
         })
         .catch(() => null);
-      const outcome = await executeRun({ repository, runId: run.id, tenantId: run.tenantId, logger: options.logger });
+      const outcome = await executeRun({ repository, runId: run.id, tenantId: run.tenantId, logger: options.logger, maxRunDurationMs: options.maxRunDurationMs });
       results.push({ runId: run.id, tenantId: run.tenantId, outcome });
     } catch (error) {
       results.push({
@@ -68,6 +68,7 @@ export function startPeriodicRecovery(
   options: {
     intervalMs?: number;
     staleAfterMs?: number;
+    maxRunDurationMs?: number;
     onError?: (error: unknown) => void;
     onRecovered?: (results: RecoveryResult[]) => void;
   } = {},
@@ -77,7 +78,7 @@ export function startPeriodicRecovery(
   const timer = setInterval(() => {
     if (sweeping) return; // skip tick: previous sweep still running
     sweeping = true;
-    recoverStaleRuns(repository, { staleAfterMs: options.staleAfterMs })
+    recoverStaleRuns(repository, { staleAfterMs: options.staleAfterMs, maxRunDurationMs: options.maxRunDurationMs })
       .then((results) => {
         if (results.length) options.onRecovered?.(results);
       })

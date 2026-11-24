@@ -34,7 +34,7 @@ async function start(): Promise<void> {
   // (lost enqueue / crash mid-run). Non-fatal by design — a recovery
   // failure must never stop the worker from consuming new jobs.
   try {
-    const recovered = await recoverStaleRuns(repository, { logger: log });
+    const recovered = await recoverStaleRuns(repository, { logger: log, maxRunDurationMs: config.RUN_DEADLINE_MS });
     if (recovered.length) {
       log.info("recovery.sweep_completed", {
         recovered: recovered.map((r) => ({ runId: r.runId, tenantId: r.tenantId, outcome: r.outcome })),
@@ -48,6 +48,7 @@ async function start(): Promise<void> {
   // up (lost job after enqueue, Redis flush). Non-overlapping, non-fatal.
   const stopPeriodicRecovery = startPeriodicRecovery(repository, {
     intervalMs: config.RECOVERY_SWEEP_INTERVAL_MS,
+    maxRunDurationMs: config.RUN_DEADLINE_MS,
     onRecovered: (results) =>
       log.info("recovery.periodic_completed", {
         recovered: results.map((r) => ({ runId: r.runId, tenantId: r.tenantId, outcome: r.outcome })),
@@ -62,7 +63,7 @@ async function start(): Promise<void> {
       // executeRun is idempotent: already-terminal runs return immediately
       // and succeeded/skipped steps are never re-executed, so BullMQ
       // redelivery after a crash is safe.
-      const outcome = await executeRun({ repository, runId, tenantId, logger: log });
+      const outcome = await executeRun({ repository, runId, tenantId, logger: log, maxRunDurationMs: config.RUN_DEADLINE_MS });
       log.info("run.job_completed", { runId, tenantId, outcome });
       return { outcome };
     },

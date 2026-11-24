@@ -466,3 +466,80 @@ test("(g) recovered compensating run resumes compensation, never restarts execut
   const executeAttempts = (await repo.listStepAttempts(t, runId)).filter((a) => a.kind === "execute");
   assert.equal(executeAttempts.length, 3);
 });
+
+test("(h) run deadline: expiry before the next step compensates instead of continuing", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const runId = await createRun(repo, linearDef(), "key-deadline");
+  // Controllable clock: the first step "takes" 10s of run time.
+  const base = Date.now();
+  let offsetMs = 0;
+  const now = () => new Date(base + offsetMs);
+  const executed: string[] = [];
+  const compensated: string[] = [];
+  const registry: HandlerRegistry = {
+    trigger: handler({
+      execute: async (c) => { executed.push(c.stepId); offsetMs = 10_000; return { output: {} }; },
+    }),
+    custom_task: handler({
+      execute: async (c) => { executed.push(c.stepId); return { output: {} }; },
+      compensate: async (c) => { compensated.push(c.stepId); return { output: { compensated: true } }; },
+    }),
+  };
+
+  const outcome = await executeRun({
+    repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep, now,
+    maxRunDurationMs: 5_000,
+  });
+
+  // Trigger has no compensate handler and no later step started, so
+  // there is nothing to undo -> failed, with the deadline error kept.
+  assert.equal(outcome, "failed");
+  assert.deepEqual(executed, ["trigger"]);
+  assert.deepEqual(compensated, []);
+  const run = await repo.getRun(TENANT, runId);
+  assert.equal(run?.status, "failed");
+  assert.match(run?.error?.message ?? "", /exceeded maximum duration of 5000ms/);
+  const events = await repo.listAuditEvents(TENANT, runId);
+  assert.ok(events.some((e) => e.type === "run.deadline_exceeded"));
+});
+
+test("(h2) run deadline: expiry after a compensable step undoes it and ends compensated", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const runId = await createRun(repo, linearDef(), "key-deadline-2");
+  const base = Date.now();
+  let offsetMs = 0;
+  const now = () => new Date(base + offsetMs);
+  const executed: string[] = [];
+  const compensated: string[] = [];
+  const registry: HandlerRegistry = {
+    trigger: handler({ execute: async (c) => { executed.push(c.stepId); return { output: {} }; } }),
+    custom_task: handler({
+      execute: async (c) => {
+        executed.push(c.stepId);
+        if (c.stepId === "reserve") offsetMs = 10_000; // burn the budget
+        return { output: {} };
+      },
+      compensate: async (c) => { compensated.push(c.stepId); return { output: { compensated: true } }; },
+    }),
+  };
+
+  const outcome = await executeRun({
+    repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep, now,
+    maxRunDurationMs: 5_000,
+  });
+
+  assert.equal(outcome, "compensated");
+  assert.deepEqual(executed, ["trigger", "reserve"]); // ship never starts
+  assert.deepEqual(compensated, ["reserve"]);
+  assert.equal((await repo.getRun(TENANT, runId))?.status, "compensated");
+});
+
+test("(h3) run inside its deadline completes normally", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const runId = await createRun(repo, linearDef(), "key-deadline-3");
+  const outcome = await executeRun({
+    repository: repo, runId, tenantId: TENANT, sleep: noSleep,
+    maxRunDurationMs: 60_000,
+  });
+  assert.equal(outcome, "succeeded");
+});

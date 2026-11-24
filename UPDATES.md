@@ -5,6 +5,21 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-24 — Per-run execution deadline (Member 3)
+
+- A run could previously execute indefinitely (many steps x retries x
+  backoff). `executeRun` now enforces `maxRunDurationMs` (worker config
+  `RUN_DEADLINE_MS`, default 10 min), anchored at the persisted
+  `startedAt` so resumed runs keep their original budget; queue wait
+  does not count. Checked at the safe boundaries (before each step and
+  each retry); compensation itself is allowed to finish.
+- On expiry the run records `Run exceeded maximum duration...`, audits
+  `run.deadline_exceeded`, compensates completed steps, and ends
+  `compensated` (or `failed` with the deadline error when there is
+  nothing to undo). Wired through job execution and both recovery paths.
+- Tests (h/h2/h3): expiry with nothing to undo, expiry after a
+  compensable step, and an in-budget run completing normally. Worker 46.
+
 ## 2026-11-23 — Adopted PR #12 fixes into PR #11 (integration alignment)
 
 - PR #12 (Week 1 integration) carries two fixes that PR #11 did not:

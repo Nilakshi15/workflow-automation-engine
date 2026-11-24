@@ -23,6 +23,8 @@ const workerEnvSchema = baseEnvSchema.extend({
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(4),
   // How often the worker re-sweeps for stranded runs while it stays up.
   RECOVERY_SWEEP_INTERVAL_MS: z.coerce.number().int().min(1_000).max(3_600_000).default(60_000),
+  // Maximum wall-clock duration of a single run before it compensates and ends.
+  RUN_DEADLINE_MS: z.coerce.number().int().min(1_000).max(86_400_000).default(600_000),
   WORKFLOW_QUEUE_NAME: z.string().min(1).default("workflow-runs"),
 });
 
