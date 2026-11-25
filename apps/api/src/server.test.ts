@@ -103,6 +103,63 @@ test("workflow lifecycle: create (draft) -> publish -> get/list across tenants",
   assert.equal(crossList.workflows.length, 0);
 });
 
+test("update draft: accepts an incomplete draft and returns the updated workflow", async () => {
+  const created = await fetch(`${base}/api/workflows`, {
+    method: "POST", headers: tenant, body: JSON.stringify(graph),
+  });
+  assert.equal(created.status, 201);
+  const { workflow } = (await created.json()) as { workflow: { id: string } };
+
+  // Drafts may be incomplete while being edited; full graph validation runs at publish time.
+  const draft = { name: graph.name, nodes: [], edges: [] };
+  const updated = await fetch(`${base}/api/workflows/${workflow.id}`, {
+    method: "PUT", headers: tenant, body: JSON.stringify(draft),
+  });
+  assert.equal(updated.status, 200);
+  const body = (await updated.json()) as { workflow: { status: string; name: string; nodes: unknown[]; edges: unknown[] } };
+  assert.equal(body.workflow.status, "draft");
+  assert.equal(body.workflow.name, draft.name);
+  assert.deepEqual(body.workflow.nodes, draft.nodes);
+  assert.deepEqual(body.workflow.edges, draft.edges);
+});
+
+test("update draft: rejects a schema-invalid draft with 400", async () => {
+  const created = await fetch(`${base}/api/workflows`, {
+    method: "POST", headers: tenant, body: JSON.stringify(graph),
+  });
+  assert.equal(created.status, 201);
+  const { workflow } = (await created.json()) as { workflow: { id: string } };
+
+  const invalidDraft = { name: "", nodes: [], edges: [] };
+  const updated = await fetch(`${base}/api/workflows/${workflow.id}`, {
+    method: "PUT", headers: tenant, body: JSON.stringify(invalidDraft),
+  });
+  assert.equal(updated.status, 400);
+  assert.equal(((await updated.json()) as { code: string }).code, "invalid_request");
+});
+
+test("update draft: another tenant cannot update the workflow", async () => {
+  const created = await fetch(`${base}/api/workflows`, {
+    method: "POST", headers: tenant, body: JSON.stringify(graph),
+  });
+  assert.equal(created.status, 201);
+  const { workflow } = (await created.json()) as { workflow: { id: string } };
+
+  const otherDraft = { name: "Tenant B edit", nodes: [], edges: [] };
+  const crossTenantUpdate = await fetch(`${base}/api/workflows/${workflow.id}`, {
+    method: "PUT", headers: otherTenant, body: JSON.stringify(otherDraft),
+  });
+  assert.equal(crossTenantUpdate.status, 404);
+  assert.equal(((await crossTenantUpdate.json()) as { code: string }).code, "workflow_not_found");
+
+  const unchanged = await fetch(`${base}/api/workflows/${workflow.id}`, { headers: tenant });
+  assert.equal(unchanged.status, 200);
+  const body = (await unchanged.json()) as { workflow: { name: string; nodes: typeof graph.nodes; edges: typeof graph.edges } };
+  assert.equal(body.workflow.name, graph.name);
+  assert.deepEqual(body.workflow.nodes, graph.nodes);
+  assert.deepEqual(body.workflow.edges, graph.edges);
+});
+
 test("publish rejects an invalid graph with 422", async () => {
   const created = await fetch(`${base}/api/workflows`, {
     method: "POST", headers: tenant,
