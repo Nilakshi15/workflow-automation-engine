@@ -43,7 +43,8 @@ seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
 | 2026-11-22 | `093dd91` | HTTP-mock timeout: simulated latency + per-attempt timeout in the `http_request` handler, retries treat timeouts as failed attempts |
 | 2026-11-23 | `0f65420` | Compensating-run recovery regression: crashed mid-compensation runs resume undo (never re-execute), proven via orchestrator + recovery sweep |
 | 2026-11-24 | `0ab96b8` | Per-run execution deadline (`RUN_DEADLINE_MS`, default 10 min): expiry at step/retry boundaries compensates and ends the run |
-| 2026-11-25 | _this commit_ | Condition-branch resume regression: recovered runs restore the branch from the persisted attempt, never re-evaluate |
+| 2026-11-25 | `2096f52` | Condition-branch resume regression: recovered runs restore the branch from the persisted attempt, never re-evaluate |
+| 2026-11-25 | _this commit_ | Orphaned `running` attempts are closed as interrupted on resume (timeline honesty + `step.attempt_interrupted` trace event) |
 
 ## Backlog — Member 3 only (real work, in order)
 

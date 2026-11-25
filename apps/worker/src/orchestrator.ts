@@ -133,6 +133,25 @@ async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRu
   const definition = version.definition;
 
   // -- Resume state: what a previous (possibly crashed) execution left us.
+  // Attempts still marked "running" belong to a worker that died
+  // mid-step (or mid-compensation): it will never finish them. Close
+  // them as interrupted so the timeline tells the truth, then resume —
+  // the step itself is re-attempted under the retry policy (handlers
+  // receive runId+stepId+attempt as their idempotency key), and an
+  // interrupted compensation is re-run as the next attempt number.
+  for (const attempt of await repo.listStepAttempts(tenantId, runId)) {
+    if (attempt.status !== "running") continue;
+    await repo.upsertStepAttempt(tenantId, runId, attempt.stepId, attempt.attempt, {
+      kind: attempt.kind,
+      status: "failed",
+      error: { message: "Attempt interrupted: worker stopped before it finished." },
+      startedAt: attempt.startedAt,
+      finishedAt: now(),
+    });
+    log.warn("step.attempt_interrupted", { stepId: attempt.stepId, attempt: attempt.attempt, kind: attempt.kind });
+    await audit("step.attempt_interrupted", { stepId: attempt.stepId, attempt: attempt.attempt, kind: attempt.kind });
+  }
+
   const stepStates = new Map((await repo.listStepStates(tenantId, runId)).map((s) => [s.stepId, s]));
   const attempts = await repo.listStepAttempts(tenantId, runId);
   const completedOrder: string[] = []; // succeeded steps, in execution order

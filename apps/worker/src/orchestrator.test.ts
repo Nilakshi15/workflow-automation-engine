@@ -598,3 +598,33 @@ test("(i) resumed run restores the condition branch from the persisted attempt, 
   const conditionAttempts = (await repo.listStepAttempts(TENANT, runId)).filter((a) => a.stepId === "check");
   assert.equal(conditionAttempts.length, 1);
 });
+
+test("(j) interrupted attempts are closed on resume, then the step is re-attempted", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const runId = await createRun(repo, linearDef(), "key-interrupted");
+  const at = new Date();
+
+  // Crashed-worker state: trigger done, reserve died mid-attempt 1.
+  await repo.updateRunStatus(TENANT, runId, "running");
+  await repo.recordStepStatus(TENANT, runId, "trigger", "trigger", "succeeded");
+  await repo.upsertStepAttempt(TENANT, runId, "trigger", 1, { kind: "execute", status: "succeeded", startedAt: at, finishedAt: at });
+  await repo.recordStepStatus(TENANT, runId, "reserve", "custom_task", "running");
+  await repo.upsertStepAttempt(TENANT, runId, "reserve", 1, { kind: "execute", status: "running", startedAt: at });
+
+  const outcome = await executeRun({ repository: repo, runId, tenantId: TENANT, sleep: noSleep });
+
+  assert.equal(outcome, "succeeded");
+  const attempts = (await repo.listStepAttempts(TENANT, runId))
+    .filter((a) => a.stepId === "reserve" && a.kind === "execute")
+    .sort((a, b) => a.attempt - b.attempt);
+  assert.equal(attempts.length, 2);
+  // Attempt 1 no longer pretends to be running: it is honestly closed.
+  assert.equal(attempts[0].status, "failed");
+  assert.match(attempts[0].error?.message ?? "", /interrupted/);
+  assert.ok(attempts[0].finishedAt);
+  // The step was then re-attempted and succeeded as attempt 2.
+  assert.equal(attempts[1].status, "succeeded");
+  // And the interruption is visible in the run's trace events.
+  const events = await repo.listAuditEvents(TENANT, runId);
+  assert.ok(events.some((e) => e.type === "step.attempt_interrupted" && (e.payload as { stepId?: string })?.stepId === "reserve"));
+});

@@ -137,7 +137,7 @@ Every run carries an ordered audit trace (API: workflow/run lifecycle,
 worker: execution, outcomes, recovery). Fetch it with
 `GET /api/runs/:id/events` (tenant-scoped; cross-tenant is 404). Event
 types: `workflow.published`, `run.started`, `run.cancel_requested`,
-`run.execution_started`, `run.execution_resumed`,
+`run.execution_started`, `run.execution_resumed`, `step.attempt_interrupted`,
 `run.recovery_requested`, `run.succeeded`, `run.compensated`,
 `run.failed`, `run.cancelled`.
 

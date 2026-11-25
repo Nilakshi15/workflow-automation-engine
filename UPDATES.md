@@ -5,6 +5,19 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-25 — Interrupted attempts closed on resume (Member 3)
+
+- Attempts left in `running` by a worker that died mid-step (or
+  mid-compensation) previously stayed `running` forever, so the
+  timeline lied after recovery. On resume they are now closed as
+  failed with "Attempt interrupted: worker stopped before it
+  finished.", logged, and audited as `step.attempt_interrupted`;
+  the step is then re-attempted under the retry policy (or the
+  compensation re-run as the next attempt number).
+- Test `(j)`: crashed mid-attempt state resumes to success with
+  attempt 1 honestly closed, attempt 2 succeeded, and the trace
+  event persisted. Worker suite 48.
+
 ## 2026-11-25 — Condition-branch resume regression (Member 3)
 
 - A recovered run whose condition step already succeeded must follow
