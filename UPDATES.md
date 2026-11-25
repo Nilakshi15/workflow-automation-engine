@@ -5,6 +5,15 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-25 — Condition-branch resume regression (Member 3)
+
+- A recovered run whose condition step already succeeded must follow
+  the branch chosen before the crash. New test `(i)`: persisted
+  condition output says `false`, the (now flipped) condition handler
+  would say `true` if called — the resumed run calls it zero times,
+  skips the true branch transitively, executes only the false branch,
+  and persists no second condition attempt. Worker suite 47.
+
 ## 2026-11-24 — Per-run execution deadline (Member 3)
 
 - A run could previously execute indefinitely (many steps x retries x

@@ -42,7 +42,8 @@ seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
 | 2026-11-21 | `1920e38` | Compensation-order (4-step strict reverse) + backoff-cap (recorded sleeps) orchestrator tests |
 | 2026-11-22 | `093dd91` | HTTP-mock timeout: simulated latency + per-attempt timeout in the `http_request` handler, retries treat timeouts as failed attempts |
 | 2026-11-23 | `0f65420` | Compensating-run recovery regression: crashed mid-compensation runs resume undo (never re-execute), proven via orchestrator + recovery sweep |
-| 2026-11-24 | _this commit_ | Per-run execution deadline (`RUN_DEADLINE_MS`, default 10 min): expiry at step/retry boundaries compensates and ends the run |
+| 2026-11-24 | `0ab96b8` | Per-run execution deadline (`RUN_DEADLINE_MS`, default 10 min): expiry at step/retry boundaries compensates and ends the run |
+| 2026-11-25 | _this commit_ | Condition-branch resume regression: recovered runs restore the branch from the persisted attempt, never re-evaluate |
 
 ## Backlog — Member 3 only (real work, in order)
 
@@ -66,7 +67,7 @@ seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
 - [x] Worker: cap total run duration — a run whose steps keep retrying
       across many nodes can run indefinitely; add a per-run deadline
       that fails the run (with compensation) once exceeded
-- [ ] Orchestrator: condition-branch resume test — a run recovered
+- [x] Orchestrator: condition-branch resume test — a run recovered
       after a condition step must restore the branch result from the
       persisted attempt, not re-evaluate the condition
 - [ ] Worker: graceful-shutdown test — SIGTERM during an in-flight run

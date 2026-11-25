@@ -543,3 +543,58 @@ test("(h3) run inside its deadline completes normally", async () => {
   });
   assert.equal(outcome, "succeeded");
 });
+
+test("(i) resumed run restores the condition branch from the persisted attempt, never re-evaluates", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const definition: WorkflowDefinition = {
+    name: "Branch resume",
+    nodes: [
+      { id: "trigger", type: "trigger", config: {} },
+      { id: "check", type: "condition", config: { result: false } },
+      { id: "yesPath", type: "custom_task", config: {} },
+      { id: "yesChild", type: "custom_task", config: {} },
+      { id: "noPath", type: "custom_task", config: {} },
+    ],
+    edges: [
+      { id: "e1", from: "trigger", to: "check" },
+      { id: "e2", from: "check", to: "yesPath", branch: "true" },
+      { id: "e3", from: "check", to: "noPath", branch: "false" },
+      { id: "e4", from: "yesPath", to: "yesChild" },
+    ],
+  };
+  const runId = await createRun(repo, definition, "key-branch-resume");
+  const at = new Date();
+
+  // Crashed-worker state: trigger + condition already succeeded, and the
+  // condition's persisted attempt output says the branch was `false`.
+  await repo.updateRunStatus(TENANT, runId, "running");
+  await repo.recordStepStatus(TENANT, runId, "trigger", "trigger", "succeeded");
+  await repo.upsertStepAttempt(TENANT, runId, "trigger", 1, { kind: "execute", status: "succeeded", startedAt: at, finishedAt: at });
+  await repo.recordStepStatus(TENANT, runId, "check", "condition", "succeeded");
+  await repo.upsertStepAttempt(TENANT, runId, "check", 1, {
+    kind: "execute", status: "succeeded", output: { result: false, branch: "false" }, startedAt: at, finishedAt: at,
+  });
+
+  let conditionCalls = 0;
+  const executed: string[] = [];
+  const registry: HandlerRegistry = {
+    trigger: handler({}),
+    // If the resumed run re-evaluated the condition it would now say TRUE
+    // and take the wrong branch — the test catches exactly that.
+    condition: handler({ execute: async () => { conditionCalls++; return { output: { result: true } }; } }),
+    custom_task: handler({ execute: async (c) => { executed.push(c.stepId); return { output: {} }; } }),
+  };
+
+  const outcome = await executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep });
+
+  assert.equal(outcome, "succeeded");
+  assert.equal(conditionCalls, 0); // branch restored from persistence, not re-evaluated
+  assert.deepEqual(executed, ["noPath"]); // the persisted `false` branch is honoured
+  const states = new Map((await repo.listStepStates(TENANT, runId)).map((s) => [s.stepId, s.status]));
+  assert.equal(states.get("yesPath"), "skipped");
+  assert.equal(states.get("yesChild"), "skipped");
+  assert.equal(states.get("noPath"), "succeeded");
+  // No second condition attempt was persisted either.
+  const conditionAttempts = (await repo.listStepAttempts(TENANT, runId)).filter((a) => a.stepId === "check");
+  assert.equal(conditionAttempts.length, 1);
+});
