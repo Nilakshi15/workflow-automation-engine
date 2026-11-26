@@ -5,6 +5,14 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-26 — Docs branch refreshed with latest dev (PR #9)
+
+- Merged the latest `dev` (PRs #12/#13 included) into
+  `feat/docs-portal`; the merge was clean. Regenerated the indocs
+  index: 114 docs / 2,144 chunks across all branches, including the
+  newly merged `docs/API_CONTRACT.md` and integration docs.
+  Search evaluation: recall@5 = 0.90 (quality bar met).
+
 ## 2026-11-15 — Restart recovery + audit trail wired end-to-end (Members 3 & 4)
 
 Branch: `feat/orchestration-recovery-audit`
