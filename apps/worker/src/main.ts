@@ -3,6 +3,7 @@ import { Redis } from "ioredis";
 import { loadWorkerConfig } from "@workflow/config";
 import { connectWorkflowRepository } from "@workflow/data";
 import { executeRun } from "./orchestrator.js";
+import { recoverStaleRuns } from "./recovery.js";
 
 const config = loadWorkerConfig();
 
@@ -25,6 +26,19 @@ async function start(): Promise<void> {
   // MongoDB is the source of truth; connect and create indexes before
   // consuming any jobs (docs/modules/data.md).
   const { repository, close: closeMongo } = await connectWorkflowRepository(config.MONGODB_URI);
+
+  // Restart recovery: resume runs stranded without a live job
+  // (lost enqueue / crash mid-run). Non-fatal by design — a recovery
+  // failure must never stop the worker from consuming new jobs.
+  try {
+    const recovered = await recoverStaleRuns(repository);
+    if (recovered.length) {
+      console.log(`Recovery sweep resumed ${recovered.length} stale run(s): ` +
+        recovered.map((r) => `${r.runId}=${r.outcome}`).join(", "));
+    }
+  } catch (error) {
+    console.error("Recovery sweep failed (continuing):", error);
+  }
 
   const worker = new Worker<RunJob>(
     config.WORKFLOW_QUEUE_NAME,

@@ -300,6 +300,13 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
     return [...this.stepStates.values()].filter((s) => s.runId === runId).map(clone);
   }
 
+  async listStaleRuns(before: Date): Promise<RunDoc[]> {
+    const live = new Set(["pending", "running", "compensating"]);
+    return [...this.runs.values()]
+      .filter((r) => live.has(r.status) && r.updatedAt < before)
+      .map(clone);
+  }
+
   async recordAuditEvent(
     tenantId: string,
     event: { actorId: string; type: string; subjectId: string; payload?: Record<string, unknown> },
