@@ -10,45 +10,52 @@
   const visible = $derived(
     STEP_CATALOG.filter((step) => {
       const needle = query.trim().toLowerCase();
-      return !needle || `${step.label} ${step.description}`.toLowerCase().includes(needle);
+      return !needle || `${step.label} ${step.description} ${step.kind}`.toLowerCase().includes(needle);
     }),
   );
 </script>
 
 <aside class="step-panel">
-  <div class="panel-heading">
-    <div>
-      <h2>Steps</h2>
-      <p>Click a step to add it to the canvas</p>
-    </div>
-    <button class="icon-button" aria-label="Add a step">+</button>
+  <div class="palette-header">
+    <h2 class="palette-title">Step Palette</h2>
+    <p class="palette-subtitle">Click to append to workflow</p>
   </div>
 
-  <div class="search-box">
-    <span>⌕</span>
-    <input aria-label="Search steps" placeholder="Find a step" bind:value={query} />
+  <div class="search-input-wrap">
+    <span>🔍</span>
+    <input
+      type="text"
+      placeholder="Filter steps..."
+      bind:value={query}
+      aria-label="Filter step kinds"
+    />
   </div>
 
   {#each groups as group (group)}
     {@const steps = visible.filter((step) => step.group === group)}
     {#if steps.length > 0}
-      <p class="section-label">{group}</p>
+      <div class="group-header">{group}</div>
       {#each steps as step (step.kind)}
-        <button class="step-card" onclick={() => onadd(step)}>
-          <span class="step-icon {step.iconClass}">{step.glyph}</span>
-          <span><strong>{step.label}</strong><small>{step.description}</small></span>
-          <span class="add-mark">+</span>
+        <button
+          type="button"
+          class="step-card"
+          onclick={() => onadd(step)}
+        >
+          <div class="step-icon icon-{step.iconClass}">
+            {step.glyph}
+          </div>
+          <div class="step-info">
+            <span class="step-name">{step.label}</span>
+            <span class="step-desc">{step.description}</span>
+          </div>
         </button>
       {/each}
     {/if}
   {/each}
 
   {#if visible.length === 0}
-    <p class="section-label">NO MATCHING STEPS</p>
+    <div style="font-size: 11px; color: var(--text-muted); text-align: center; padding: 20px 0;">
+      No matching steps found
+    </div>
   {/if}
-
-  <div class="panel-tip">
-    <span>✦</span>
-    <p>Connect steps to define the order they run. Each step can retry safely.</p>
-  </div>
 </aside>

@@ -5,6 +5,18 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-26 — PR #11 refreshed onto new dev (PRs #12/#13 merged)
+
+- PR #12 (Week 1 integration) and PR #13 (API draft-update tests)
+  merged into `dev`; PRs #8/#10 closed as superseded. This branch is
+  merged up to the new `dev`: conflicts resolved in favour of the
+  newer worker (periodic recovery, structured logging,
+  duplicate-delivery guard, deadline, interrupted attempts) while
+  keeping dev's fixes (Mongo upsert conflict, cancellation audit
+  payload) and all frontend/API-test gains.
+- Post-merge verification: build clean; tests data 21, shared 9,
+  api 15, web 7, worker 48; svelte-check 0 errors.
+
 ## 2026-11-25 — Interrupted attempts closed on resume (Member 3)
 
 - Attempts left in `running` by a worker that died mid-step (or
@@ -166,6 +178,18 @@ Branch: `feat/orchestration-recovery-audit`
   `run.execution_started`/`run.execution_resumed`, `run.succeeded`,
   `run.compensated`, `run.failed`, `run.cancelled` — all best-effort so
   auditing can never fail a request or a run.
+
+## 2026-11-15 — Member 1 (frontend) completion, stacked on PR #8
+
+Branch: `feat/member1-frontend-complete` (base: `integrate/nika-frontend`)
+
+- Added `apps/web/src/lib/run-status.ts` (terminal statuses, polling
+  decision, labels/tones, durations) and refactored run detail to use
+  it; added the frontend's first test suite (node:test/tsx, 7 tests).
+- Accessibility: skip-to-content link, `<main>` landmark, labelled
+  canvas region.
+- `apps/web/README.md`: Member 1 quickstart (run commands, page map,
+  key files, checks). Member 1 task checklist: docs/INTEGRATION.md.
 
 ## 2026-11-14 — Frontend publish & run flow (canvas -> API -> timeline)
 
