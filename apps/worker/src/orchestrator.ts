@@ -49,6 +49,15 @@ export interface ExecuteRunOptions {
    * Defaults to DEFAULT_MAX_RUN_DURATION_MS.
    */
   maxRunDurationMs?: number;
+  /**
+   * Graceful-shutdown signal (worker wires this to SIGINT/SIGTERM).
+   * Checked at the same safe boundaries as cancellation; when aborted,
+   * execution stops BEFORE the next step, the run is left `running`
+   * (NOT cancelled or failed), and the outcome is "interrupted" — so
+   * the periodic/startup recovery sweep resumes it exactly where it
+   * stopped, with no step duplicated or lost.
+   */
+  signal?: AbortSignal;
 }
 
 export type ExecuteRunOutcome =
@@ -56,6 +65,7 @@ export type ExecuteRunOutcome =
   | "compensated"
   | "failed"
   | "cancelled"
+  | "interrupted"
   | "already-terminal";
 
 const TERMINAL = new Set(["succeeded", "failed", "compensated", "cancelled"]);
@@ -199,6 +209,12 @@ async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRu
     return "cancelled";
   };
 
+  const interrupted = async (): Promise<ExecuteRunOutcome> => {
+    await audit("run.execution_interrupted", { reason: "shutdown_signal" });
+    log.warn("run.execution_interrupted", { reason: "shutdown_signal" });
+    return "interrupted";
+  };
+
   // Run deadline: anchored at the persisted start time so a resumed run
   // keeps its original budget instead of getting a fresh one. A pending
   // run starts its clock now (queue wait is not execution time).
@@ -328,6 +344,9 @@ async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRu
 
     // Cooperative cancellation: check at the safe boundary before the step.
     if (await cancellationRequested()) return cancelRun();
+    // Graceful shutdown: stop before the next step, leaving the run
+    // `running` so recovery resumes it — never mark it cancelled.
+    if (options.signal?.aborted) return interrupted();
     // Deadline: same safe boundary — never start a step out of budget.
     if (deadlineExceeded()) return failByDeadline();
 
@@ -344,6 +363,7 @@ async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRu
       if (attemptNo > priorAttempts + 1) {
         // Check cancellation before each retry as well (contract 5.5/D7).
         if (await cancellationRequested()) return cancelRun();
+        if (options.signal?.aborted) return interrupted();
         if (deadlineExceeded()) return failByDeadline();
         await sleep(computeBackoffDelayMs(attemptNo - 1, policy));
       }

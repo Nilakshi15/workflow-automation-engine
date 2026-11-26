@@ -628,3 +628,37 @@ test("(j) interrupted attempts are closed on resume, then the step is re-attempt
   const events = await repo.listAuditEvents(TENANT, runId);
   assert.ok(events.some((e) => e.type === "step.attempt_interrupted" && (e.payload as { stepId?: string })?.stepId === "reserve"));
 });
+
+test("(k) graceful shutdown: abort between steps leaves the run resumable, then resume completes it", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const runId = await createRun(repo, linearDef(), "key-shutdown");
+  const controller = new AbortController();
+  const executed: string[] = [];
+  const registry: HandlerRegistry = {
+    trigger: handler({
+      execute: async (c) => {
+        executed.push(c.stepId);
+        controller.abort(); // SIGTERM arrives right after the first step
+        return { output: {} };
+      },
+    }),
+    custom_task: handler({ execute: async (c) => { executed.push(c.stepId); return { output: {} }; } }),
+  };
+
+  const first = await executeRun({
+    repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep, signal: controller.signal,
+  });
+
+  // Stopped at the boundary: not cancelled, not failed — still running.
+  assert.equal(first, "interrupted");
+  assert.deepEqual(executed, ["trigger"]);
+  assert.equal((await repo.getRun(TENANT, runId))?.status, "running");
+  const events = await repo.listAuditEvents(TENANT, runId);
+  assert.ok(events.some((e) => e.type === "run.execution_interrupted"));
+
+  // A fresh worker (new signal) resumes exactly where it stopped.
+  const second = await executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep });
+  assert.equal(second, "succeeded");
+  assert.deepEqual(executed, ["trigger", "reserve", "ship"]); // trigger never re-executed
+  assert.equal((await repo.getRun(TENANT, runId))?.status, "succeeded");
+});

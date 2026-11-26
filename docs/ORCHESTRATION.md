@@ -138,7 +138,7 @@ worker: execution, outcomes, recovery). Fetch it with
 `GET /api/runs/:id/events` (tenant-scoped; cross-tenant is 404). Event
 types: `workflow.published`, `run.started`, `run.cancel_requested`,
 `run.execution_started`, `run.execution_resumed`, `step.attempt_interrupted`,
-`run.recovery_requested`, `run.succeeded`, `run.compensated`,
+`run.recovery_requested`, `run.execution_interrupted`, `run.succeeded`, `run.compensated`,
 `run.failed`, `run.cancelled`.
 
 Duplicate deliveries of the same run are guarded twice: persisted step
@@ -161,3 +161,8 @@ budget. It is checked before each step and each retry; on expiry the
 run compensates completed steps and ends `compensated` (or `failed`
 when there is nothing to undo), auditing `run.deadline_exceeded`.
 Compensation itself is always allowed to finish.
+
+Graceful shutdown: the worker wires SIGINT/SIGTERM to an abort
+signal; in-flight runs stop at the next step boundary with an
+`interrupted` outcome, staying `running` so recovery resumes them
+exactly where they stopped — no step duplicated or lost.

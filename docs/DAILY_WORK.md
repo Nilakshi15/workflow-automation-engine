@@ -45,7 +45,8 @@ seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
 | 2026-11-24 | `0ab96b8` | Per-run execution deadline (`RUN_DEADLINE_MS`, default 10 min): expiry at step/retry boundaries compensates and ends the run |
 | 2026-11-25 | `2096f52` | Condition-branch resume regression: recovered runs restore the branch from the persisted attempt, never re-evaluate |
 | 2026-11-25 | `cc6ae24` | Orphaned `running` attempts are closed as interrupted on resume (timeline honesty + `step.attempt_interrupted` trace event) |
-| 2026-11-26 | _this commit_ | Refreshed PR #11 onto the new `dev` after PRs #12/#13 merged: conflicts resolved for the newer worker, her fixes kept, full suite re-verified |
+| 2026-11-26 | `b3c5ecb` | Refreshed PR #11 onto the new `dev` after PRs #12/#13 merged: conflicts resolved for the newer worker, her fixes kept, full suite re-verified |
+| 2026-11-26 | _this commit_ | Graceful shutdown: SIGTERM aborts runs at step boundaries (`interrupted` outcome), leaving them resumable; Week 2 audit completed |
 
 ## Backlog — Member 3 only (real work, in order)
 
@@ -72,7 +73,7 @@ seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
 - [x] Orchestrator: condition-branch resume test — a run recovered
       after a condition step must restore the branch result from the
       persisted attempt, not re-evaluate the condition
-- [ ] Worker: graceful-shutdown test — SIGTERM during an in-flight run
+- [x] Worker: graceful-shutdown test — SIGTERM during an in-flight run
       leaves the run resumable (not terminal, not duplicated)
 
 ## Out of scope for us (other members — do not pick up)

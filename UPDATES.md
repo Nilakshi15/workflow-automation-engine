@@ -5,6 +5,24 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-26 — Graceful shutdown for in-flight runs (Member 3)
+
+- `executeRun` accepts an `AbortSignal` (worker wires it to
+  SIGINT/SIGTERM). At step/retry boundaries an aborted signal stops
+  execution with the new `interrupted` outcome: the run stays
+  `running` — never cancelled or failed — audits
+  `run.execution_interrupted`, and recovery resumes it exactly where
+  it stopped. Shutdown in `main.ts` is now idempotent and aborts
+  in-flight runs before draining.
+- Test `(k)`: abort after step 1 leaves later steps untouched and the
+  run resumable; a fresh execution completes it without re-executing
+  step 1. Worker suite 49.
+- Week 2 audit: all roadmap review criteria verified on `dev`
+  (publish valid workflows, invalid graphs rejected 422, cross-tenant
+  reads rejected, immutable versions, tenant-scoped queries/auth,
+  queue dispatch + handlers, canvas validation). No Week 2 gaps left;
+  remaining items are the open PRs #11/#9 awaiting merge.
+
 ## 2026-11-26 — PR #11 refreshed onto new dev (PRs #12/#13 merged)
 
 - PR #12 (Week 1 integration) and PR #13 (API draft-update tests)

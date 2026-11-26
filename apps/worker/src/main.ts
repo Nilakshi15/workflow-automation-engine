@@ -56,6 +56,11 @@ async function start(): Promise<void> {
     onError: (error) => log.error("recovery.periodic_failed", { error }),
   });
 
+  // Graceful shutdown: SIGINT/SIGTERM aborts in-flight executions at
+  // the next step boundary (runs stay `running` and resumable), then
+  // the worker drains and closes cleanly.
+  const shutdownController = new AbortController();
+
   const worker = new Worker<RunJob>(
     config.WORKFLOW_QUEUE_NAME,
     async (job: Job<RunJob>) => {
@@ -63,7 +68,7 @@ async function start(): Promise<void> {
       // executeRun is idempotent: already-terminal runs return immediately
       // and succeeded/skipped steps are never re-executed, so BullMQ
       // redelivery after a crash is safe.
-      const outcome = await executeRun({ repository, runId, tenantId, logger: log, maxRunDurationMs: config.RUN_DEADLINE_MS });
+      const outcome = await executeRun({ repository, runId, tenantId, logger: log, maxRunDurationMs: config.RUN_DEADLINE_MS, signal: shutdownController.signal });
       log.info("run.job_completed", { runId, tenantId, outcome });
       return { outcome };
     },
@@ -83,7 +88,11 @@ async function start(): Promise<void> {
   worker.on("failed", (job, error) => log.error("worker.job_failed", { jobId: job?.id, runId: job?.data?.runId, tenantId: job?.data?.tenantId, error }));
   worker.on("error", (error) => log.error("worker.error", { error }));
 
+  let shuttingDown = false;
   async function shutdown() {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    shutdownController.abort();
     stopPeriodicRecovery();
     await worker.close();
     await closeMongo();
