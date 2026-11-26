@@ -74,6 +74,8 @@ same schema.** Do not wrap it in a `definition` object.
 | PUT | `/api/workflows/:id` | Save the draft | Week 2 | Planned |
 | POST | `/api/workflows/:id/publish` | Publish an immutable version | Week 2 | Planned |
 | POST | `/api/workflows/:id/runs` | Start a run | Week 3 | Planned |
+| GET | `/api/workflows/:id/versions` | List published versions (immutable) | Week 2 | Implemented |
+| GET | `/api/workflows/:id/versions/:version` | Get one published version | Week 2 | Implemented |
 | GET | `/api/runs` | Run history | Week 3 | Planned |
 | GET | `/api/runs/:id` | Run details and timeline | Week 3 | Planned |
 | POST | `/api/runs/:id/cancel` | Request cancellation (optional) | Week 4, if time permits | Planned |

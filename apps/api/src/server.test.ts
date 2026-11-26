@@ -288,3 +288,39 @@ test("readiness reflects store health (503 when the store is down)", async () =>
   assert.equal(body.checks.store, "unreachable");
   srv.close();
 });
+
+test("versions: list + get published versions, tenant-scoped, immutable snapshot", async () => {
+  const created = await fetch(`${base}/api/workflows`, {
+    method: "POST", headers: TENANT,
+    body: JSON.stringify({ name: "ver-wf", nodes: [{ id: "a", type: "trigger" }, { id: "b", type: "wait" }], edges: [{ id: "e", from: "a", to: "b" }] }),
+  });
+  assert.equal(created.status, 201);
+  const { workflow } = (await created.json()) as { workflow: { id: string } };
+
+  const pub = await fetch(`${base}/api/workflows/${workflow.id}/publish`, { method: "POST", headers: TENANT });
+  assert.equal(pub.status, 201);
+
+  const listRes = await fetch(`${base}/api/workflows/${workflow.id}/versions`, { headers: TENANT });
+  assert.equal(listRes.status, 200);
+  const { versions } = (await listRes.json()) as { versions: Array<{ versionNumber: number; definition: { name: string } }> };
+  assert.equal(versions.length, 1);
+  assert.equal(versions[0].versionNumber, 1);
+  assert.equal(versions[0].definition.name, "ver-wf");
+
+  // Edit the draft afterwards: the published version must not change.
+  await fetch(`${base}/api/workflows/${workflow.id}`, {
+    method: "PUT", headers: TENANT,
+    body: JSON.stringify({ name: "renamed-draft", nodes: [{ id: "a", type: "trigger" }, { id: "b", type: "wait" }], edges: [{ id: "e", from: "a", to: "b" }] }),
+  });
+  const oneRes = await fetch(`${base}/api/workflows/${workflow.id}/versions/1`, { headers: TENANT });
+  assert.equal(oneRes.status, 200);
+  const { version } = (await oneRes.json()) as { version: { definition: { name: string } } };
+  assert.equal(version.definition.name, "ver-wf");
+
+  const missing = await fetch(`${base}/api/workflows/${workflow.id}/versions/99`, { headers: TENANT });
+  assert.equal(missing.status, 404);
+  const otherTenant = await fetch(`${base}/api/workflows/${workflow.id}/versions`, {
+    headers: { "x-tenant-id": "other-tenant", "x-user-id": "demo-user" },
+  });
+  assert.equal(otherTenant.status, 404);
+});

@@ -227,6 +227,51 @@ export function createWorkflowRouter(deps: ApiDependencies): Router {
     });
   });
 
+  // --- Published versions (immutable; read-only) -----------------------
+  // The plan's API surface includes `versions` routes: clients must be
+  // able to list/inspect what was published without starting a run.
+  // Tenant-scoped like everything else (cross-tenant workflow = 404).
+  const versionResource = (v: { id: string; workflowId: string; version: number; publishedAt: Date; definition: unknown }) => ({
+    id: v.id,
+    workflowId: v.workflowId,
+    versionNumber: v.version,
+    createdAt: iso(v.publishedAt),
+    definition: v.definition,
+  });
+
+  router.get("/:id/versions", async (request: TenantRequest, response) => {
+    const tenantId = tenantOf(request);
+    const workflow = await repo.getWorkflow(tenantId, paramId(request));
+    if (!workflow) {
+      sendError(response, 404, "workflow_not_found", "Workflow not found.");
+      return;
+    }
+    const versions = (await repo.listVersions(tenantId, workflow.id))
+      .sort((a, b) => a.version - b.version)
+      .map(versionResource);
+    response.json({ versions });
+  });
+
+  router.get("/:id/versions/:version", async (request: TenantRequest, response) => {
+    const tenantId = tenantOf(request);
+    const workflow = await repo.getWorkflow(tenantId, paramId(request));
+    if (!workflow) {
+      sendError(response, 404, "workflow_not_found", "Workflow not found.");
+      return;
+    }
+    const versionNumber = Number(request.params.version);
+    if (!Number.isInteger(versionNumber) || versionNumber < 1) {
+      sendError(response, 404, "version_not_found", "Workflow version not found.");
+      return;
+    }
+    const version = await repo.getVersion(tenantId, workflow.id, versionNumber);
+    if (!version) {
+      sendError(response, 404, "version_not_found", "Workflow version not found.");
+      return;
+    }
+    response.json({ version: versionResource(version) });
+  });
+
   // --- Start a run (Week 3, contract Section 5.2) ------------------------
   router.post("/:id/runs", async (request: TenantRequest, response) => {
     const tenantId = tenantOf(request);

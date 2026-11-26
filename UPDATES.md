@@ -5,6 +5,19 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-26 — Left-behind audit: versions read endpoints + PR template
+
+- Deep plan audit found the API surface listed `versions` routes but
+  only publish existed. Added `GET /api/workflows/:id/versions` and
+  `GET /api/workflows/:id/versions/:version` (tenant-scoped 404s,
+  immutable snapshots) with a test covering list/get, draft-edit
+  immutability, missing version, and cross-tenant access. API 16 tests.
+- Added `.github/pull_request_template.md` (definition-of-done
+  checklist from the team plan: build/test/check, tenant check,
+  UPDATES entry).
+- Also flagged (owner/Member 5 decisions, not code): `main` has no
+  weekly-checkpoint release yet and branch protection is owner-only.
+
 ## 2026-11-26 — Graceful shutdown for in-flight runs (Member 3)
 
 - `executeRun` accepts an `AbortSignal` (worker wires it to

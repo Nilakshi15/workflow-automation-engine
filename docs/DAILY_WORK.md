@@ -46,7 +46,8 @@ seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
 | 2026-11-25 | `2096f52` | Condition-branch resume regression: recovered runs restore the branch from the persisted attempt, never re-evaluate |
 | 2026-11-25 | `cc6ae24` | Orphaned `running` attempts are closed as interrupted on resume (timeline honesty + `step.attempt_interrupted` trace event) |
 | 2026-11-26 | `b3c5ecb` | Refreshed PR #11 onto the new `dev` after PRs #12/#13 merged: conflicts resolved for the newer worker, her fixes kept, full suite re-verified |
-| 2026-11-26 | _this commit_ | Graceful shutdown: SIGTERM aborts runs at step boundaries (`interrupted` outcome), leaving them resumable; Week 2 audit completed |
+| 2026-11-26 | `82f0cff` | Graceful shutdown: SIGTERM aborts runs at step boundaries (`interrupted` outcome), leaving them resumable; Week 2 audit completed |
+| 2026-11-26 | _this commit_ | Left-behind audit fixes: published-version read endpoints (`GET /workflows/:id/versions[/:version]`) + PR template |
 
 ## Backlog — Member 3 only (real work, in order)
 
