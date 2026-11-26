@@ -69,6 +69,24 @@ function tenantOf(request: TenantRequest): string {
   return request.tenantId as string;
 }
 
+/** Best-effort audit (Member 4): never fails the request it describes. */
+async function auditEvent(
+  repo: WorkflowRepository,
+  request: TenantRequest & { userId?: string },
+  type: string,
+  subjectId: string,
+  payload?: Record<string, unknown>,
+) {
+  try {
+    const tenantId = request.tenantId;
+    if (!tenantId) return;
+    await repo.recordAuditEvent(tenantId, {
+      actorId: request.userId ?? request.header("x-user-id") ?? "api",
+      type, subjectId, payload,
+    });
+  } catch { /* audit is observability, not the request path */ }
+}
+
 /** Contract 4.1 workflow resource (draft graph inlined, latestVersion null when unpublished). */
 function workflowResource(workflow: WorkflowDoc) {
   return {
@@ -197,6 +215,7 @@ export function createWorkflowRouter(deps: ApiDependencies): Router {
       return;
     }
     const updated = await repo.getWorkflow(tenantId, workflow.id);
+    await auditEvent(repo, request, "workflow.published", workflow.id, { version: version.version });
     response.status(201).json({
       workflow: updated ? workflowResource(updated) : workflowResource(workflow),
       version: {
@@ -256,6 +275,7 @@ export function createWorkflowRouter(deps: ApiDependencies): Router {
       idempotencyKey,
     });
     if (created) {
+      await auditEvent(repo, request, "run.started", run.id, { workflowId: workflow.id, version: versionNumber });
       try {
         await deps.enqueueRun({ runId: run.id, tenantId });
       } catch (error) {
@@ -351,6 +371,10 @@ export function createRunsRouter(deps: ApiDependencies): Router {
       return;
     }
     const updated = await repo.requestRunCancellation(tenantId, run.id);
+    await auditEvent(repo, request, "run.cancel_requested", run.id, {
+      previousStatus: run.status,
+      newStatus: updated?.status,
+    });
     response.json({ run: runSummary(updated ?? run) });
   });
 

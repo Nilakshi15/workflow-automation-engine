@@ -71,6 +71,16 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
   if (!run) throw new Error(`Run '${runId}' not found for tenant.`);
   if (TERMINAL.has(run.status)) return "already-terminal";
 
+  // Audit trail (Member 4): best-effort — an audit failure must never
+  // fail the run itself, so every call is guarded.
+  const audit = async (type: string, payload?: Record<string, unknown>) => {
+    try {
+      await repo.recordAuditEvent(tenantId, { actorId: "worker", type, subjectId: runId, payload });
+    } catch { /* audit is observability, not execution */ }
+  };
+  const resumed = run.status !== "pending";
+  await audit(resumed ? "run.execution_resumed" : "run.execution_started", { status: run.status });
+
   const workflow = await repo.getWorkflow(tenantId, run.workflowId);
   if (!workflow) throw new Error(`Workflow '${run.workflowId}' not found for tenant.`);
   const version = await repo.getVersion(tenantId, run.workflowId, run.version);
@@ -120,6 +130,7 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
 
   const cancelRun = async (): Promise<ExecuteRunOutcome> => {
     await transitionRun("cancelled");
+    await audit("run.cancelled");
     return "cancelled";
   };
 
@@ -172,6 +183,7 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
       await repo.updateRunStatus(tenantId, runId, "failed", {
         error: failedRun?.error ?? { message: "Run failed with nothing to compensate." },
       });
+      await audit("run.failed", { reason: "step_failure_nothing_to_compensate" });
       return "failed";
     }
     for (const stepId of compensable) {
@@ -203,10 +215,12 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
           kind: "compensate", status: "failed", error: { message }, startedAt, finishedAt: now(),
         });
         await transitionRun("failed", { error: { message: `Compensation failed for step '${stepId}': ${message}` } });
+        await audit("run.failed", { reason: "compensation_failed", stepId });
         return "failed";
       }
     }
     await transitionRun("compensated");
+    await audit("run.compensated");
     return "compensated";
   }
 
@@ -289,5 +303,6 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
   }
 
   await transitionRun("succeeded");
+  await audit("run.succeeded");
   return "succeeded";
 }

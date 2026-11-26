@@ -296,7 +296,7 @@ export class MongoWorkflowRepository implements WorkflowRepository {
       { runId, stepId, kind: patch.kind, attempt },
       {
         $set: { tenantId, ...patch, updatedAt: now },
-        $setOnInsert: { _id: randomUUID(), runId, stepId, kind: patch.kind, attempt, createdAt: now },
+        $setOnInsert: { _id: randomUUID(), runId, stepId, attempt, createdAt: now },
       },
       { upsert: true, returnDocument: "after" },
     );
@@ -341,6 +341,13 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     if (!run) return [];
     const docs = await this.stepStates().find({ tenantId, runId }).toArray();
     return docs.map((d) => fromStored<StepStateDoc>(d as never)).filter((d) => d !== null);
+  }
+
+  async listStaleRuns(before: Date): Promise<RunDoc[]> {
+    const docs = await this.runs()
+      .find({ status: { $in: ["pending", "running", "compensating"] }, updatedAt: { $lt: before } })
+      .toArray();
+    return docs.map((d) => fromStored<RunDoc>(d as never)).filter((d) => d !== null);
   }
 
   async recordAuditEvent(

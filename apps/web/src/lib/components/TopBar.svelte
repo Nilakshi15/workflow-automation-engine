@@ -1,12 +1,25 @@
+<script lang="ts">
+  import { getActiveTenantId } from "$lib/api";
+  import { onMount } from "svelte";
+
+  let tenant = $state("tenant-a");
+
+  onMount(() => {
+    tenant = getActiveTenantId();
+  });
+</script>
+
 <header class="topbar">
-  <a class="brand" href="/" aria-label="FlowForge home">
-    <span class="brand-mark">F</span><span>flowforge</span>
-  </a>
-  <div class="workspace-switch">
-    <span class="workspace-dot"></span> Acme Logistics <span class="chevron">⌄</span>
+  <div class="topbar-left">
+    <div class="tenant-pill">
+      <span class="tenant-dot"></span>
+      <span>Tenant: {tenant}</span>
+    </div>
   </div>
+
   <div class="topbar-right">
-    <span class="saved-state"><span></span> Local preview</span>
-    <button class="avatar" aria-label="Open user menu">JD</button>
+    <a href="/workflows" class="btn btn-secondary btn-sm">
+      <span>+ New Workflow</span>
+    </a>
   </div>
 </header>

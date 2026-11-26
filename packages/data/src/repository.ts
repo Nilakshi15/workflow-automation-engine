@@ -119,6 +119,15 @@ export interface WorkflowRepository {
   ): Promise<StepStateDoc | null>;
   listStepStates(tenantId: string, runId: string): Promise<StepStateDoc[]>;
 
+  /**
+   * SYSTEM-LEVEL (worker recovery only, not tenant-facing): runs in a
+   * non-terminal execution state whose `updatedAt` is older than
+   * `before`. The worker uses this on startup to resume runs whose job
+   * was lost (Redis flush, crash between create and enqueue). Callers
+   * must re-scope every subsequent operation by the run's own tenantId.
+   */
+  listStaleRuns(before: Date): Promise<RunDoc[]>;
+
   recordAuditEvent(
     tenantId: string,
     event: { actorId: string; type: string; subjectId: string; payload?: Record<string, unknown> },
