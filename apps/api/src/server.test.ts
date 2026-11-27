@@ -135,9 +135,19 @@ test("start run: 202 + Idempotency-Key required + repeat returns 200 same run", 
   const detailBody = (await detail.json()) as { run: { steps: Array<{ nodeId: string; status: string }> } };
   assert.deepEqual(detailBody.run.steps.map((s) => [s.nodeId, s.status]), [["trigger", "pending"], ["charge", "pending"]]);
 
-  // Tenant B cannot read or cancel tenant A's run.
+   // Tenant B cannot read or cancel tenant A's run.
   assert.equal((await fetch(`${base}/api/runs/${firstRun.id}`, { headers: otherTenant })).status, 404);
-  const cancel = await fetch(`${base}/api/runs/${firstRun.id}/cancel`, { method: "POST", headers: tenant });
+
+  const otherTenantCancel = await fetch(`${base}/api/runs/${firstRun.id}/cancel`, {
+    method: "POST",
+    headers: otherTenant,
+  });
+  assert.equal(otherTenantCancel.status, 404);
+
+  const cancel = await fetch(`${base}/api/runs/${firstRun.id}/cancel`, {
+    method: "POST",
+    headers: tenant,
+  });
   assert.equal(cancel.status, 200);
   assert.equal(((await cancel.json()) as { run: { cancelRequested: boolean } }).run.cancelRequested, true);
 });
@@ -289,4 +299,76 @@ test("draft update: prevents another tenant from updating a workflow", async () 
 
  const body = (await updated.json()) as { code: string };
 assert.equal(body.code, "workflow_not_found");
+});
+
+test("cancellation rejects runs that have already succeeded", async () => {
+  const { InMemoryWorkflowRepository } = await import("@workflow/data");
+  const repo = new InMemoryWorkflowRepository();
+
+  const testApp = createApp({
+    repository: repo,
+    enqueueRun: async () => {},
+  });
+
+  const testServer = testApp.listen(0);
+
+  await new Promise<void>((resolve) => {
+    testServer.once("listening", resolve);
+  });
+
+  const testBase = `http://127.0.0.1:${(testServer.address() as AddressInfo).port}`;
+
+  try {
+    // Create a workflow.
+    const created = await fetch(`${testBase}/api/workflows`, {
+      method: "POST",
+      headers: tenant,
+      body: JSON.stringify(graph),
+    });
+
+    assert.equal(created.status, 201);
+
+    const { workflow } = (await created.json()) as {
+      workflow: { id: string };
+    };
+
+    // Publish the workflow.
+    const published = await fetch(
+      `${testBase}/api/workflows/${workflow.id}/publish`,
+      {
+        method: "POST",
+        headers: tenant,
+      },
+    );
+
+    assert.equal(published.status, 201);
+
+    // Create a run directly in the repository.
+    const { run } = await repo.createRun("tenant-a", {
+      workflowId: workflow.id,
+      version: 1,
+      idempotencyKey: "terminal-cancellation-test",
+    });
+
+    // Change its status to succeeded.
+    await repo.updateRunStatus("tenant-a", run.id, "succeeded");
+
+    // Attempt to cancel the completed run.
+    const response = await fetch(
+      `${testBase}/api/runs/${run.id}/cancel`,
+      {
+        method: "POST",
+        headers: tenant,
+      },
+    );
+
+    assert.equal(response.status, 409);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      testServer.close((error) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+  }
 });

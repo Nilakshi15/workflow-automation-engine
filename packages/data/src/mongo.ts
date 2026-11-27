@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { MongoClient, type Collection, type Db, type Document, type IndexDescription } from "mongodb";
+import {
+  MongoClient,
+  MongoServerError,
+  type Collection,
+  type Db,
+  type Document,
+  type IndexDescription,
+} from "mongodb";
 import { workflowDefinitionSchema, workflowDraftSchema } from "@workflow/shared";
 import type { WorkflowRepository, CreateRunInput, StepAttemptPatch } from "./repository.js";
 import type {
@@ -213,30 +220,59 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     return docs.map((d) => fromStored<WorkflowVersionDoc>(d as never)).filter((d) => d !== null);
   }
 
-  async createRun(tenantId: string, input: CreateRunInput): Promise<{ run: RunDoc; created: boolean }> {
-    const existing = await this.runs().findOne({ tenantId, idempotencyKey: input.idempotencyKey });
-    if (existing) return { run: fromStored<RunDoc>(existing as never)!, created: false };
+  async createRun(
+  tenantId: string,
+  input: CreateRunInput,
+): Promise<{ run: RunDoc; created: boolean }> {
+  const existing = await this.runs().findOne({
+    tenantId,
+    idempotencyKey: input.idempotencyKey,
+  });
 
-    const workflow = await this.getWorkflow(tenantId, input.workflowId);
-    if (!workflow) throw new Error("Workflow not found for this tenant.");
-    const version = await this.getVersion(tenantId, input.workflowId, input.version);
-    if (!version) throw new Error("Workflow version not found for this tenant.");
-
-    const now = new Date();
-    const run: RunDoc = {
-      id: randomUUID(),
-      tenantId,
-      ...input,
-      status: "pending",
-      cancelRequested: false,
-      error: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-    await this.runs().insertOne(toStored(run) as never);
-    return { run, created: true };
+  if (existing) {
+    return { run: fromStored<RunDoc>(existing as never)!, created: false };
   }
 
+  const workflow = await this.getWorkflow(tenantId, input.workflowId);
+  if (!workflow) throw new Error("Workflow not found for this tenant.");
+
+  const version = await this.getVersion(tenantId, input.workflowId, input.version);
+  if (!version) throw new Error("Workflow version not found for this tenant.");
+
+  const now = new Date();
+
+  const run: RunDoc = {
+    id: randomUUID(),
+    tenantId,
+    ...input,
+    status: "pending",
+    cancelRequested: false,
+    error: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  try {
+    await this.runs().insertOne(toStored(run) as never);
+    return { run, created: true };
+  } catch (error) {
+    if (error instanceof MongoServerError && error.code === 11000) {
+      const duplicate = await this.runs().findOne({
+        tenantId,
+        idempotencyKey: input.idempotencyKey,
+      });
+
+      if (duplicate) {
+        return {
+          run: fromStored<RunDoc>(duplicate as never)!,
+          created: false,
+        };
+      }
+    }
+
+    throw error;
+  }
+}
   async getRun(tenantId: string, runId: string): Promise<RunDoc | null> {
     const doc = await this.runs().findOne({ _id: runId, tenantId });
     return fromStored<RunDoc>(doc as never);
@@ -296,7 +332,7 @@ export class MongoWorkflowRepository implements WorkflowRepository {
       { runId, stepId, kind: patch.kind, attempt },
       {
         $set: { tenantId, ...patch, updatedAt: now },
-        $setOnInsert: { _id: randomUUID(), runId, stepId, kind: patch.kind, attempt, createdAt: now },
+        $setOnInsert: { _id: randomUUID(), runId, stepId, attempt, createdAt: now },
       },
       { upsert: true, returnDocument: "after" },
     );
