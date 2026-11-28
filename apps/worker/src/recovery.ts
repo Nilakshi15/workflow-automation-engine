@@ -12,6 +12,7 @@
  */
 import type { WorkflowRepository } from "@workflow/data";
 import { executeRun, type ExecuteRunOutcome } from "./orchestrator.js";
+import type { StructuredLogger } from "./logger.js";
 
 export type RecoveryResult = {
   runId: string;
@@ -22,7 +23,7 @@ export type RecoveryResult = {
 
 export async function recoverStaleRuns(
   repository: WorkflowRepository,
-  options: { staleAfterMs?: number; now?: () => Date } = {},
+  options: { staleAfterMs?: number; now?: () => Date; logger?: StructuredLogger; maxRunDurationMs?: number } = {},
 ): Promise<RecoveryResult[]> {
   const staleAfterMs = options.staleAfterMs ?? 60_000;
   const now = options.now ?? (() => new Date());
@@ -40,7 +41,7 @@ export async function recoverStaleRuns(
           payload: { status: run.status, updatedAt: run.updatedAt.toISOString() },
         })
         .catch(() => null);
-      const outcome = await executeRun({ repository, runId: run.id, tenantId: run.tenantId });
+      const outcome = await executeRun({ repository, runId: run.id, tenantId: run.tenantId, logger: options.logger, maxRunDurationMs: options.maxRunDurationMs });
       results.push({ runId: run.id, tenantId: run.tenantId, outcome });
     } catch (error) {
       results.push({
@@ -52,4 +53,40 @@ export async function recoverStaleRuns(
     }
   }
   return results;
+}
+
+/**
+ * Periodic recovery: the startup sweep only helps across restarts, but a
+ * run can also be stranded while the worker stays up (job lost after
+ * enqueue, Redis flushed mid-flight). Runs `recoverStaleRuns` on an
+ * interval; sweeps never overlap (a slow sweep skips the next tick
+ * instead of piling up), and failures are logged, never thrown — the
+ * sweep must not take the worker down. Returns a stop function.
+ */
+export function startPeriodicRecovery(
+  repository: WorkflowRepository,
+  options: {
+    intervalMs?: number;
+    staleAfterMs?: number;
+    maxRunDurationMs?: number;
+    onError?: (error: unknown) => void;
+    onRecovered?: (results: RecoveryResult[]) => void;
+  } = {},
+): () => void {
+  const intervalMs = options.intervalMs ?? 60_000;
+  let sweeping = false;
+  const timer = setInterval(() => {
+    if (sweeping) return; // skip tick: previous sweep still running
+    sweeping = true;
+    recoverStaleRuns(repository, { staleAfterMs: options.staleAfterMs, maxRunDurationMs: options.maxRunDurationMs })
+      .then((results) => {
+        if (results.length) options.onRecovered?.(results);
+      })
+      .catch((error) => options.onError?.(error))
+      .finally(() => {
+        sweeping = false;
+      });
+  }, intervalMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
 }

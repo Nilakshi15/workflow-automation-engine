@@ -183,3 +183,22 @@ test("organizations, memberships, and demo tenant seeding", async () => {
   assert.equal(await repo.getMembership(DEMO_TENANT_ID, "stranger"), null);
   assert.equal(await repo.getMembership("other-tenant", DEMO_USER_ID), null);
 });
+
+test("touchRun refreshes updatedAt (heartbeat) and is tenant-scoped", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const { workflow } = await workflowWithVersion(repo, TENANT_A);
+  const { run } = await repo.createRun(TENANT_A, { workflowId: workflow.id, version: 1, idempotencyKey: "hb-1" });
+
+  const before = (await repo.getRun(TENANT_A, run.id))!.updatedAt.getTime();
+  await new Promise((r) => setTimeout(r, 10));
+  // Another tenant's heartbeat must not touch this run.
+  await repo.touchRun(TENANT_B, run.id);
+  const afterWrongTenant = (await repo.getRun(TENANT_A, run.id))!.updatedAt.getTime();
+  assert.equal(afterWrongTenant, before);
+
+  await repo.touchRun(TENANT_A, run.id);
+  const after = (await repo.getRun(TENANT_A, run.id))!.updatedAt.getTime();
+  assert.ok(after > before, `heartbeat should refresh updatedAt (${after} > ${before})`);
+  // Status is untouched by a heartbeat.
+  assert.equal((await repo.getRun(TENANT_A, run.id))?.status, "pending");
+});

@@ -3,6 +3,7 @@ import type { WorkflowRepository } from "@workflow/data";
 import { getHandler, type HandlerRegistry, type StepContext } from "./handlers.js";
 import { assertRunTransition, assertStepTransition } from "./state.js";
 import { computeBackoffDelayMs, DEFAULT_RETRY_POLICY, type RetryPolicy } from "./backoff.js";
+import { noopLogger, type StructuredLogger } from "./logger.js";
 
 /**
  * Run-level DAG orchestrator (Member 3). This is the execution engine the
@@ -37,6 +38,26 @@ export interface ExecuteRunOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Clock; injectable for deterministic timestamps in tests. */
   now?: () => Date;
+  /** Structured logger; defaults to a no-op so library use stays quiet. */
+  logger?: StructuredLogger;
+  /**
+   * Maximum wall-clock duration of one run, measured from when execution
+   * first started (the persisted `startedAt` on resume). Checked at the
+   * same safe boundaries as cancellation — before each step and before
+   * each retry. On expiry the run compensates what it already did and
+   * ends `compensated` (or `failed` when there is nothing to undo).
+   * Defaults to DEFAULT_MAX_RUN_DURATION_MS.
+   */
+  maxRunDurationMs?: number;
+  /**
+   * Graceful-shutdown signal (worker wires this to SIGINT/SIGTERM).
+   * Checked at the same safe boundaries as cancellation; when aborted,
+   * execution stops BEFORE the next step, the run is left `running`
+   * (NOT cancelled or failed), and the outcome is "interrupted" — so
+   * the periodic/startup recovery sweep resumes it exactly where it
+   * stopped, with no step duplicated or lost.
+   */
+  signal?: AbortSignal;
 }
 
 export type ExecuteRunOutcome =
@@ -44,9 +65,13 @@ export type ExecuteRunOutcome =
   | "compensated"
   | "failed"
   | "cancelled"
+  | "interrupted"
   | "already-terminal";
 
 const TERMINAL = new Set(["succeeded", "failed", "compensated", "cancelled"]);
+
+/** Default per-run execution deadline: 10 minutes. */
+export const DEFAULT_MAX_RUN_DURATION_MS = 10 * 60_000;
 
 function realSleep(ms: number): Promise<void> {
   return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
@@ -59,7 +84,35 @@ export function topologicalOrder(definition: WorkflowDefinition): string[] {
   return order;
 }
 
+/**
+ * In-flight executions, keyed by tenant + run. BullMQ can deliver the
+ * same job more than once (redelivery after a stall, producer retry),
+ * and with worker concurrency > 1 two deliveries of the SAME run can be
+ * processed at the same time. Without a guard both would read the same
+ * initial step states and execute the same steps twice. The second
+ * delivery instead waits for the first to finish, then re-reads the run
+ * (now terminal, or safely resumable if the first attempt failed).
+ * Cross-process duplicates remain safe via the persisted step states.
+ */
+const executionsInFlight = new Map<string, Promise<ExecuteRunOutcome>>();
+
 export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRunOutcome> {
+  const key = `${options.tenantId}\u0000${options.runId}`;
+  const inFlight = executionsInFlight.get(key);
+  if (inFlight) {
+    await inFlight.catch(() => undefined);
+    return executeRun(options);
+  }
+  const execution = executeRunInternal(options);
+  executionsInFlight.set(key, execution);
+  try {
+    return await execution;
+  } finally {
+    if (executionsInFlight.get(key) === execution) executionsInFlight.delete(key);
+  }
+}
+
+async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRunOutcome> {
   const repo = options.repository;
   const registry = options.registry;
   const policy: Required<RetryPolicy> = { ...DEFAULT_RETRY_POLICY, ...(options.retryPolicy ?? {}) };
@@ -78,8 +131,10 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
       await repo.recordAuditEvent(tenantId, { actorId: "worker", type, subjectId: runId, payload });
     } catch { /* audit is observability, not execution */ }
   };
+  const log = (options.logger ?? noopLogger).child({ runId, tenantId });
   const resumed = run.status !== "pending";
   await audit(resumed ? "run.execution_resumed" : "run.execution_started", { status: run.status });
+  log.info(resumed ? "run.execution_resumed" : "run.execution_started", { status: run.status });
 
   const workflow = await repo.getWorkflow(tenantId, run.workflowId);
   if (!workflow) throw new Error(`Workflow '${run.workflowId}' not found for tenant.`);
@@ -88,6 +143,25 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
   const definition = version.definition;
 
   // -- Resume state: what a previous (possibly crashed) execution left us.
+  // Attempts still marked "running" belong to a worker that died
+  // mid-step (or mid-compensation): it will never finish them. Close
+  // them as interrupted so the timeline tells the truth, then resume —
+  // the step itself is re-attempted under the retry policy (handlers
+  // receive runId+stepId+attempt as their idempotency key), and an
+  // interrupted compensation is re-run as the next attempt number.
+  for (const attempt of await repo.listStepAttempts(tenantId, runId)) {
+    if (attempt.status !== "running") continue;
+    await repo.upsertStepAttempt(tenantId, runId, attempt.stepId, attempt.attempt, {
+      kind: attempt.kind,
+      status: "failed",
+      error: { message: "Attempt interrupted: worker stopped before it finished." },
+      startedAt: attempt.startedAt,
+      finishedAt: now(),
+    });
+    log.warn("step.attempt_interrupted", { stepId: attempt.stepId, attempt: attempt.attempt, kind: attempt.kind });
+    await audit("step.attempt_interrupted", { stepId: attempt.stepId, attempt: attempt.attempt, kind: attempt.kind });
+  }
+
   const stepStates = new Map((await repo.listStepStates(tenantId, runId)).map((s) => [s.stepId, s]));
   const attempts = await repo.listStepAttempts(tenantId, runId);
   const completedOrder: string[] = []; // succeeded steps, in execution order
@@ -123,6 +197,14 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
     if (saved) stepStates.set(node.id, saved);
   };
 
+  // Heartbeat: at every boundary, prove this run is alive so the
+  // recovery sweep (which keys off `updatedAt`) never mistakes a
+  // long-running execution for a stranded one. Best-effort: a failed
+  // heartbeat must not fail the run.
+  const heartbeat = async (): Promise<void> => {
+    await repo.touchRun(tenantId, runId).catch(() => undefined);
+  };
+
   const cancellationRequested = async (): Promise<boolean> => {
     const fresh = await repo.getRun(tenantId, runId);
     return fresh?.cancelRequested === true;
@@ -131,7 +213,29 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
   const cancelRun = async (): Promise<ExecuteRunOutcome> => {
     await transitionRun("cancelled");
     await audit("run.cancelled");
+    log.info("run.cancelled");
     return "cancelled";
+  };
+
+  const interrupted = async (): Promise<ExecuteRunOutcome> => {
+    await audit("run.execution_interrupted", { reason: "shutdown_signal" });
+    log.warn("run.execution_interrupted", { reason: "shutdown_signal" });
+    return "interrupted";
+  };
+
+  // Run deadline: anchored at the persisted start time so a resumed run
+  // keeps its original budget instead of getting a fresh one. A pending
+  // run starts its clock now (queue wait is not execution time).
+  const maxRunDurationMs = options.maxRunDurationMs ?? DEFAULT_MAX_RUN_DURATION_MS;
+  const startedAnchor = run.status === "pending" ? now() : (run.startedAt ?? run.createdAt);
+  const deadlineAt = startedAnchor.getTime() + maxRunDurationMs;
+  const deadlineExceeded = (): boolean => now().getTime() > deadlineAt;
+  const failByDeadline = async (): Promise<ExecuteRunOutcome> => {
+    const message = `Run exceeded maximum duration of ${maxRunDurationMs}ms.`;
+    await repo.updateRunStatus(tenantId, runId, "running", { error: { message } }).catch(() => null);
+    await audit("run.deadline_exceeded", { maxRunDurationMs });
+    log.error("run.deadline_exceeded", { maxRunDurationMs });
+    return compensate();
   };
 
   // pending -> running (a resumed run is already running).
@@ -184,6 +288,7 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
         error: failedRun?.error ?? { message: "Run failed with nothing to compensate." },
       });
       await audit("run.failed", { reason: "step_failure_nothing_to_compensate" });
+      log.error("run.failed", { reason: "step_failure_nothing_to_compensate" });
       return "failed";
     }
     for (const stepId of compensable) {
@@ -216,11 +321,13 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
         });
         await transitionRun("failed", { error: { message: `Compensation failed for step '${stepId}': ${message}` } });
         await audit("run.failed", { reason: "compensation_failed", stepId });
+        log.error("run.failed", { reason: "compensation_failed", stepId, error: message });
         return "failed";
       }
     }
     await transitionRun("compensated");
     await audit("run.compensated");
+    log.info("run.compensated", { compensatedSteps: compensable.length });
     return "compensated";
   }
 
@@ -243,8 +350,14 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
       continue;
     }
 
+    await heartbeat();
     // Cooperative cancellation: check at the safe boundary before the step.
     if (await cancellationRequested()) return cancelRun();
+    // Graceful shutdown: stop before the next step, leaving the run
+    // `running` so recovery resumes it — never mark it cancelled.
+    if (options.signal?.aborted) return interrupted();
+    // Deadline: same safe boundary — never start a step out of budget.
+    if (deadlineExceeded()) return failByDeadline();
 
     const handler = getHandler(node.type, registry); // throws if unregistered
     await setStepStatus(node, "running");
@@ -257,8 +370,11 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
 
     for (let attemptNo = priorAttempts + 1; attemptNo <= policy.maxAttempts; attemptNo++) {
       if (attemptNo > priorAttempts + 1) {
+        await heartbeat();
         // Check cancellation before each retry as well (contract 5.5/D7).
         if (await cancellationRequested()) return cancelRun();
+        if (options.signal?.aborted) return interrupted();
+        if (deadlineExceeded()) return failByDeadline();
         await sleep(computeBackoffDelayMs(attemptNo - 1, policy));
       }
       const startedAt = now();
@@ -285,12 +401,14 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
           kind: "execute", status: "failed",
           error: { message: lastError.message }, startedAt, finishedAt: now(),
         });
+        log.warn("step.attempt_failed", { stepId: nodeId, attempt: attemptNo, maxAttempts: policy.maxAttempts, error: lastError });
         // Loop retries while attempts remain (backoff applied at loop top).
       }
     }
 
     if (succeeded) {
       await setStepStatus(node, "succeeded");
+      log.info("step.succeeded", { stepId: nodeId });
       if (!completedOrder.includes(nodeId)) completedOrder.push(nodeId);
       continue;
     }
@@ -304,5 +422,6 @@ export async function executeRun(options: ExecuteRunOptions): Promise<ExecuteRun
 
   await transitionRun("succeeded");
   await audit("run.succeeded");
+  log.info("run.succeeded");
   return "succeeded";
 }

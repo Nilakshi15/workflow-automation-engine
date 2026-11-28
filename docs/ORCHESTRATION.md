@@ -125,3 +125,49 @@ steps do not cause false stalled-job redeliveries.
   `run.cancel_requested`) and worker (`run.execution_*`, `run.succeeded`,
   `run.compensated`, `run.failed`, `run.cancelled`) via
   `recordAuditEvent` in `@workflow/data` (best-effort, never blocking).
+
+Recovery runs at worker startup **and** periodically
+(`RECOVERY_SWEEP_INTERVAL_MS`, default 60s) via `startPeriodicRecovery` —
+non-overlapping and non-fatal — so runs stranded while the worker stays
+up are resumed too.
+
+## Trace events
+
+Every run carries an ordered audit trace (API: workflow/run lifecycle,
+worker: execution, outcomes, recovery). Fetch it with
+`GET /api/runs/:id/events` (tenant-scoped; cross-tenant is 404). Event
+types: `workflow.published`, `run.started`, `run.cancel_requested`,
+`run.execution_started`, `run.execution_resumed`, `step.attempt_interrupted`,
+`run.recovery_requested`, `run.execution_interrupted`, `run.succeeded`, `run.compensated`,
+`run.failed`, `run.cancelled`.
+
+Duplicate deliveries of the same run are guarded twice: persisted step
+states make cross-process redelivery resumable, and an in-flight
+execution map in the orchestrator makes concurrent same-process
+deliveries wait and re-read instead of executing steps twice.
+
+HTTP steps simulate upstream latency with `config.mockDelayMs` and a
+per-attempt `config.timeoutMs` (default 5s). A latency beyond the
+timeout fails that attempt after the timeout budget (never the full
+latency), so the retry/backoff policy applies to slow upstreams.
+
+Recovery also covers runs stranded mid-compensation: a recovered
+`compensating` run resumes undoing the remaining steps only — steps
+already compensated are skipped and no step is re-executed.
+
+Runs have a wall-clock deadline (`RUN_DEADLINE_MS`, default 10 min),
+anchored at the persisted start time so resumed runs keep their
+budget. It is checked before each step and each retry; on expiry the
+run compensates completed steps and ends `compensated` (or `failed`
+when there is nothing to undo), auditing `run.deadline_exceeded`.
+Compensation itself is always allowed to finish.
+
+Graceful shutdown: the worker wires SIGINT/SIGTERM to an abort
+signal; in-flight runs stop at the next step boundary with an
+`interrupted` outcome, staying `running` so recovery resumes them
+exactly where they stopped — no step duplicated or lost.
+
+While a run executes, the orchestrator heartbeats (`touchRun`) at
+every step/retry boundary, refreshing `updatedAt` without changing
+status — so the recovery sweep only ever picks up genuinely stranded
+runs, never a healthy long-running one.

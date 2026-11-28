@@ -12,10 +12,12 @@
       "default": "./dist/index.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "tsc -p tsconfig.json && node --test dist/repository.test.js dist/mongo.test.js"
+    "test": "tsc -p tsconfig.json && node --test dist/repository.test.js dist/mongo.test.js dist/isolation.test.js"
   },
   "dependencies": {
     "@workflow/shared": "*",

@@ -46,3 +46,51 @@ describe("recoverStaleRuns", () => {
     assert.equal((await repo.getRun("tenant-a", freshId))?.status, "pending");
   });
 });
+
+describe("startPeriodicRecovery", () => {
+  it("resumes stale runs on an interval and stops cleanly", async () => {
+    const { startPeriodicRecovery } = await import("./recovery.js");
+    const repo = new InMemoryWorkflowRepository();
+    const runId = await seedRun(repo, 10 * 60_000);
+    // Make the run stale relative to the real clock used by the sweep.
+    const stop = startPeriodicRecovery(repo, { intervalMs: 25, staleAfterMs: 0 });
+    try {
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        if ((await repo.getRun("tenant-a", runId))?.status === "succeeded") break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.equal((await repo.getRun("tenant-a", runId))?.status, "succeeded");
+    } finally {
+      stop();
+    }
+  });
+});
+
+describe("recoverStaleRuns with a compensating run", () => {
+  it("resumes compensation for a stale compensating run instead of restarting it", async () => {
+    const repo = new InMemoryWorkflowRepository();
+    const wf = await repo.createWorkflow("tenant-a", definition.name, definition);
+    await repo.publishVersion("tenant-a", wf.id, "user-1");
+    const { run } = await repo.createRun("tenant-a", { workflowId: wf.id, version: 1, idempotencyKey: "comp-stale-1" });
+    const at = new Date();
+    // Persisted mid-compensation state left by a crashed worker.
+    await repo.updateRunStatus("tenant-a", run.id, "running");
+    await repo.recordStepStatus("tenant-a", run.id, "work", "custom_task", "succeeded");
+    await repo.upsertStepAttempt("tenant-a", run.id, "work", 1, { kind: "execute", status: "succeeded", startedAt: at, finishedAt: at });
+    await repo.updateRunStatus("tenant-a", run.id, "compensating", { error: { message: "boom" } });
+
+    const results = await recoverStaleRuns(repo, {
+      staleAfterMs: 60_000,
+      now: () => new Date(Date.now() + 10 * 60_000),
+    });
+
+    assert.equal(results.length, 1);
+    assert.equal(results[0].outcome, "compensated");
+    assert.equal((await repo.getRun("tenant-a", run.id))?.status, "compensated");
+    // The step was compensated, not re-executed: still exactly 1 execute attempt.
+    const attempts = await repo.listStepAttempts("tenant-a", run.id);
+    assert.equal(attempts.filter((a) => a.kind === "execute").length, 1);
+    assert.equal(attempts.filter((a) => a.kind === "compensate" && a.status === "succeeded").length, 1);
+  });
+});

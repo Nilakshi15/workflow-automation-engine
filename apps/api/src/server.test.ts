@@ -236,3 +236,91 @@ test("dev auth mode: membership is verified (401 no user, 403 non-member, 200 me
     devServer.close();
   }
 });
+
+const TENANT = { "x-tenant-id": "demo-tenant", "x-user-id": "demo-user", "content-type": "application/json" };
+
+test("run trace events: started + cancel_requested are recorded and tenant-scoped", async () => {
+  // Create + publish a minimal workflow.
+  const created = await fetch(`${base}/api/workflows`, {
+    method: "POST", headers: TENANT,
+    body: JSON.stringify({ name: "trace-wf", nodes: [{ id: "a", type: "trigger" }, { id: "b", type: "wait" }], edges: [{ id: "e", from: "a", to: "b" }] }),
+  });
+  assert.equal(created.status, 201);
+  const { workflow } = (await created.json()) as { workflow: { id: string } };
+
+  const published = await fetch(`${base}/api/workflows/${workflow.id}/publish`, { method: "POST", headers: TENANT });
+  assert.equal(published.status, 201);
+
+  const started = await fetch(`${base}/api/workflows/${workflow.id}/runs`, {
+    method: "POST", headers: { ...TENANT, "idempotency-key": "trace-key-1" }, body: JSON.stringify({}),
+  });
+  assert.equal(started.status, 202);
+  const { run } = (await started.json()) as { run: { id: string } };
+
+  await fetch(`${base}/api/runs/${run.id}/cancel`, { method: "POST", headers: TENANT });
+
+  const eventsRes = await fetch(`${base}/api/runs/${run.id}/events`, { headers: TENANT });
+  assert.equal(eventsRes.status, 200);
+  const { events } = (await eventsRes.json()) as { events: Array<{ type: string; actorId: string }> };
+  const types = events.map((e) => e.type);
+  assert.ok(types.includes("run.started"), `expected run.started in ${types}`);
+  assert.ok(types.includes("run.cancel_requested"), `expected run.cancel_requested in ${types}`);
+
+  // Another tenant must not see the run or its events (404, not 403).
+  const other = await fetch(`${base}/api/runs/${run.id}/events`, {
+    headers: { "x-tenant-id": "other-tenant", "x-user-id": "demo-user" },
+  });
+  assert.equal(other.status, 404);
+});
+
+test("readiness reflects store health (503 when the store is down)", async () => {
+  const { createApp: mk } = await import("./app.js");
+  const { InMemoryWorkflowRepository } = await import("@workflow/data");
+  const downRepo = new InMemoryWorkflowRepository();
+  downRepo.ping = async () => false;
+  const srv = mk({ repository: downRepo }).listen(0);
+  await new Promise((r) => srv.once("listening", r));
+  const port = (srv.address() as import("node:net").AddressInfo).port;
+  const res = await fetch(`http://127.0.0.1:${port}/health/ready`);
+  assert.equal(res.status, 503);
+  const body = (await res.json()) as { status: string; checks: { store: string } };
+  assert.equal(body.status, "not_ready");
+  assert.equal(body.checks.store, "unreachable");
+  srv.close();
+});
+
+test("versions: list + get published versions, tenant-scoped, immutable snapshot", async () => {
+  const created = await fetch(`${base}/api/workflows`, {
+    method: "POST", headers: TENANT,
+    body: JSON.stringify({ name: "ver-wf", nodes: [{ id: "a", type: "trigger" }, { id: "b", type: "wait" }], edges: [{ id: "e", from: "a", to: "b" }] }),
+  });
+  assert.equal(created.status, 201);
+  const { workflow } = (await created.json()) as { workflow: { id: string } };
+
+  const pub = await fetch(`${base}/api/workflows/${workflow.id}/publish`, { method: "POST", headers: TENANT });
+  assert.equal(pub.status, 201);
+
+  const listRes = await fetch(`${base}/api/workflows/${workflow.id}/versions`, { headers: TENANT });
+  assert.equal(listRes.status, 200);
+  const { versions } = (await listRes.json()) as { versions: Array<{ versionNumber: number; definition: { name: string } }> };
+  assert.equal(versions.length, 1);
+  assert.equal(versions[0].versionNumber, 1);
+  assert.equal(versions[0].definition.name, "ver-wf");
+
+  // Edit the draft afterwards: the published version must not change.
+  await fetch(`${base}/api/workflows/${workflow.id}`, {
+    method: "PUT", headers: TENANT,
+    body: JSON.stringify({ name: "renamed-draft", nodes: [{ id: "a", type: "trigger" }, { id: "b", type: "wait" }], edges: [{ id: "e", from: "a", to: "b" }] }),
+  });
+  const oneRes = await fetch(`${base}/api/workflows/${workflow.id}/versions/1`, { headers: TENANT });
+  assert.equal(oneRes.status, 200);
+  const { version } = (await oneRes.json()) as { version: { definition: { name: string } } };
+  assert.equal(version.definition.name, "ver-wf");
+
+  const missing = await fetch(`${base}/api/workflows/${workflow.id}/versions/99`, { headers: TENANT });
+  assert.equal(missing.status, 404);
+  const otherTenant = await fetch(`${base}/api/workflows/${workflow.id}/versions`, {
+    headers: { "x-tenant-id": "other-tenant", "x-user-id": "demo-user" },
+  });
+  assert.equal(otherTenant.status, 404);
+});

@@ -40,6 +40,9 @@ export interface StepAttemptPatch {
 }
 
 export interface WorkflowRepository {
+  /** Liveness probe for readiness checks; resolves false (never throws) when the store is unreachable. */
+  ping(): Promise<boolean>;
+
   /** Create a tenant organization. `id` may be pinned for seeded/demo data. */
   createOrganization(name: string, id?: string): Promise<Organization>;
   getOrganization(tenantId: string): Promise<Organization | null>;
@@ -127,6 +130,13 @@ export interface WorkflowRepository {
    * must re-scope every subsequent operation by the run's own tenantId.
    */
   listStaleRuns(before: Date): Promise<RunDoc[]>;
+
+  /**
+   * Heartbeat: refresh a run's `updatedAt` without changing its status.
+   * The worker calls this at step boundaries so a legitimately
+   * long-running run never looks stale to the recovery sweep.
+   */
+  touchRun(tenantId: string, runId: string): Promise<void>;
 
   recordAuditEvent(
     tenantId: string,
