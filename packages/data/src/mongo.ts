@@ -180,7 +180,7 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     assertValidDraft(draft);
     const doc = await this.workflows().findOneAndUpdate(
       { _id: workflowId, tenantId },
-      { $set: { draft, updatedAt: new Date() } },
+      { $set: { name: draft.name, draft, updatedAt: new Date() } },
       { returnDocument: "after" },
     );
     return fromStored<WorkflowDoc>(doc as never);
@@ -286,7 +286,7 @@ export class MongoWorkflowRepository implements WorkflowRepository {
   async listRuns(tenantId: string, filter?: { status?: RunStatus }): Promise<RunDoc[]> {
     const query: Record<string, unknown> = { tenantId };
     if (filter?.status) query.status = filter.status;
-    const docs = await this.runs().find(query).toArray();
+    const docs = await this.runs().find(query).sort({ createdAt: -1 }).toArray();
     return docs.map((d) => fromStored<RunDoc>(d as never)).filter((d) => d !== null);
   }
 
@@ -296,11 +296,13 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     status: RunStatus,
     patch?: { error?: { message: string } | null },
   ): Promise<RunDoc | null> {
+    const existing = await this.getRun(tenantId, runId);
+    if (!existing) return null;
     const now = new Date();
     const $set: Record<string, unknown> = { status, updatedAt: now };
     if (patch && "error" in patch) $set.error = patch.error ?? null;
-    if (status === "running") $set.startedAt = now;
-    if (["succeeded", "compensated", "cancelled"].includes(status)) $set.finishedAt = now;
+    if (status === "running" && !existing.startedAt) $set.startedAt = now;
+    if (["succeeded", "failed", "compensated", "cancelled"].includes(status)) $set.finishedAt = now;
     const doc = await this.runs().findOneAndUpdate(
       { _id: runId, tenantId },
       { $set },
@@ -342,7 +344,7 @@ export class MongoWorkflowRepository implements WorkflowRepository {
   async listStepAttempts(tenantId: string, runId: string): Promise<StepAttemptDoc[]> {
     const run = await this.getRun(tenantId, runId);
     if (!run) return [];
-    const docs = await this.attempts().find({ tenantId, runId }).sort({ stepId: 1, attempt: 1 }).toArray();
+    const docs = await this.attempts().find({ tenantId, runId }).sort({ stepId: 1, kind: 1, attempt: 1 }).toArray();
     return docs.map((d) => fromStored<StepAttemptDoc>(d as never)).filter((d) => d !== null);
   }
 
@@ -375,7 +377,7 @@ export class MongoWorkflowRepository implements WorkflowRepository {
   async listStepStates(tenantId: string, runId: string): Promise<StepStateDoc[]> {
     const run = await this.getRun(tenantId, runId);
     if (!run) return [];
-    const docs = await this.stepStates().find({ tenantId, runId }).toArray();
+    const docs = await this.stepStates().find({ tenantId, runId }).sort({ createdAt: 1 }).toArray();
     return docs.map((d) => fromStored<StepStateDoc>(d as never)).filter((d) => d !== null);
   }
 
@@ -419,7 +421,7 @@ export class MongoWorkflowRepository implements WorkflowRepository {
   async listAuditEvents(tenantId: string, subjectId?: string): Promise<AuditEventDoc[]> {
     const query: Record<string, unknown> = { tenantId };
     if (subjectId) query.subjectId = subjectId;
-    const docs = await this.audit().find(query).toArray();
+    const docs = await this.audit().find(query).sort({ createdAt: 1 }).toArray();
     return docs.map((d) => fromStored<AuditEventDoc>(d as never)).filter((d) => d !== null);
   }
 }

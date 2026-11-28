@@ -283,16 +283,25 @@ export function createWorkflowRouter(deps: ApiDependencies): Router {
       return;
     }
 
-    // Repeated request with the same key returns the original run (200).
-    const existing = await repo.getRunByIdempotencyKey(tenantId, idempotencyKey);
-    if (existing) {
-      response.status(200).json({ run: runSummary(existing) });
-      return;
-    }
-
     const workflow = await repo.getWorkflow(tenantId, paramId(request));
     if (!workflow) {
       sendError(response, 404, "workflow_not_found", "Workflow not found.");
+      return;
+    }
+
+    // Repeated request with the same key, tenant, and workflow returns the original run (200).
+    const existing = await repo.getRunByIdempotencyKey(tenantId, idempotencyKey);
+    if (existing) {
+      if (existing.workflowId !== workflow.id) {
+        sendError(
+          response,
+          409,
+          "idempotency_key_conflict",
+          "Idempotency-Key has already been used for a different workflow.",
+        );
+        return;
+      }
+      response.status(200).json({ run: runSummary(existing) });
       return;
     }
     const requestedVersion = (request.body as { versionNumber?: unknown } | undefined)?.versionNumber;

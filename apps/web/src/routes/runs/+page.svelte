@@ -2,6 +2,7 @@
   import { goto } from "$app/navigation";
   import { cancelRun, listRuns, type RunSummary } from "$lib/api";
   import Toast from "$lib/components/Toast.svelte";
+  import { getStatusIcon, getStatusLabel } from "$lib/timeline";
   import { onMount } from "svelte";
 
   let runs = $state<RunSummary[]>([]);
@@ -12,6 +13,10 @@
   let toastMessage = $state<string | null>(null);
   let toastType = $state<"success" | "error" | "info">("info");
   let autoRefresh = $state(true);
+
+  // Cancellation confirmation modal
+  let confirmingCancelRunId = $state<string | null>(null);
+  let cancelling = $state(false);
 
   async function loadRuns() {
     loading = true;
@@ -34,24 +39,35 @@
     loadRuns();
 
     const interval = setInterval(() => {
-      if (autoRefresh) {
+      if (autoRefresh && !document.hidden) {
         loadRuns();
       }
-    }, 3000);
+    }, 2000);
 
     return () => clearInterval(interval);
   });
 
-  async function handleCancel(runId: string, event: MouseEvent) {
+  function promptCancel(runId: string, event: MouseEvent) {
     event.stopPropagation();
+    confirmingCancelRunId = runId;
+  }
+
+  async function executeCancel() {
+    if (!confirmingCancelRunId || cancelling) return;
+    const runId = confirmingCancelRunId;
+    cancelling = true;
+
     try {
       await cancelRun(runId);
       toastMessage = `Cancellation requested for run ${runId.slice(0, 8)}...`;
       toastType = "info";
+      confirmingCancelRunId = null;
       await loadRuns();
     } catch (err) {
       toastMessage = err instanceof Error ? err.message : "Failed to cancel run.";
       toastType = "error";
+    } finally {
+      cancelling = false;
     }
   }
 
@@ -207,7 +223,7 @@
                     {#if !run.cancelRequested}
                       <button
                         class="btn btn-danger btn-sm"
-                        onclick={(e) => handleCancel(run.id, e)}
+                        onclick={(e) => promptCancel(run.id, e)}
                         title="Request cancellation"
                       >
                         Cancel
@@ -224,6 +240,29 @@
   </div>
 </div>
 
+{#if confirmingCancelRunId}
+  <div class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-cancel-title">
+    <div class="modal-card">
+      <h3 id="modal-cancel-title" style="font-size: 16px; font-weight: 700; margin: 0 0 10px; color: var(--text-primary);">
+        Confirm Cancellation
+      </h3>
+      <p style="font-size: 12px; color: var(--text-secondary); line-height: 1.5; margin: 0 0 18px;">
+        Request cancellation of execution <code style="font-weight: 600;">{confirmingCancelRunId}</code>?
+        The worker will halt execution safely at the next step boundary.
+      </p>
+
+      <div style="display: flex; justify-content: flex-end; gap: 10px;">
+        <button class="btn btn-secondary btn-sm" onclick={() => (confirmingCancelRunId = null)} disabled={cancelling}>
+          Keep Running
+        </button>
+        <button class="btn btn-danger btn-sm" onclick={executeCancel} disabled={cancelling}>
+          {cancelling ? "Requesting..." : "Confirm Cancellation"}
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
 {#if toastMessage}
   <Toast
     message={toastMessage}
@@ -231,3 +270,29 @@
     ondismiss={() => (toastMessage = null)}
   />
 {/if}
+
+<style>
+  .modal-backdrop {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.4);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+    padding: 20px;
+  }
+
+  .modal-card {
+    background: var(--bg-surface, #ffffff);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 24px;
+    max-width: 440px;
+    width: 100%;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.15);
+  }
+</style>

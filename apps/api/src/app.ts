@@ -1,5 +1,6 @@
-import express from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
 import { InMemoryWorkflowRepository } from "@workflow/data";
+import { sendError } from "./http.js";
 import { createRunsRouter, createWorkflowRouter, type ApiDependencies } from "./workflows/routes.js";
 
 /**
@@ -38,6 +39,23 @@ export function createApp(deps?: Partial<ApiDependencies>) {
     } else {
       response.status(503).json({ status: "not_ready", checks: { store: "unreachable" } });
     }
+  });
+
+  app.use((_request, response) => {
+    sendError(response, 404, "not_found", "API route not found.");
+  });
+
+  app.use((error: unknown, _request: Request, response: Response, _next: NextFunction) => {
+    if (
+      error instanceof SyntaxError &&
+      "status" in error &&
+      (error as { status?: number }).status === 400
+    ) {
+      sendError(response, 400, "invalid_request", "Malformed JSON request body.");
+      return;
+    }
+    console.error(`Unhandled API error: ${error instanceof Error ? error.message : String(error)}`);
+    sendError(response, 500, "internal_error", "An unexpected internal error occurred.");
   });
 
   return app;

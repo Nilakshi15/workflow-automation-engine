@@ -3,6 +3,45 @@ import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import type { Server } from "node:http";
 import { createApp } from "./app.js";
+import { sendError, zodErrors } from "./http.js";
+
+test("sendError returns a consistent error body", () => {
+  let statusCode = 0;
+  let responseBody: unknown;
+
+  const response = {
+    status(code: number) {
+      statusCode = code;
+      return this;
+    },
+    json(body: unknown) {
+      responseBody = body;
+      return this;
+    },
+  } as never;
+
+  sendError(response, 400, "invalid_request", "Invalid request", []);
+
+  assert.equal(statusCode, 400);
+  assert.deepEqual(responseBody, {
+    code: "invalid_request",
+    message: "Invalid request",
+  });
+});
+
+test("zodErrors converts issue paths into dotted paths", () => {
+  const result = zodErrors({
+    issues: [
+      { path: ["nodes", 0, "id"], message: "Required" },
+      { path: [], message: "Invalid input" },
+    ],
+  });
+
+  assert.deepEqual(result, [
+    { message: "Required", path: "nodes.0.id" },
+    { message: "Invalid input", path: undefined },
+  ]);
+});
 
 let server: Server;
 let base = "";
@@ -52,6 +91,22 @@ test("malformed body -> 400", async () => {
   assert.equal((await post({ name: "", nodes: [] })).status, 400);
 });
 
+test("invalid JSON body -> 400 invalid_request", async () => {
+  const res = await fetch(`${base}/api/workflows/validate`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{invalid-json",
+  });
+  assert.equal(res.status, 400);
+  assert.equal(((await res.json()) as { code: string }).code, "invalid_request");
+});
+
+test("unknown API route -> 404 not_found JSON", async () => {
+  const res = await fetch(`${base}/api/unknown`);
+  assert.equal(res.status, 404);
+  assert.equal(((await res.json()) as { code: string }).code, "not_found");
+});
+
 // ---------------------------------------------------------------------------
 // Week 2/3 routes: workflow lifecycle, runs, timeline, tenant isolation.
 // The default test app uses the in-memory repository + a captured enqueue.
@@ -63,8 +118,8 @@ const otherTenant = { "x-tenant-id": "tenant-b", "content-type": "application/js
 const graph = {
   name: "Order fulfillment",
   nodes: [
-    { id: "trigger", type: "trigger", label: "Order received", config: {} },
-    { id: "charge", type: "custom_task", label: "Charge payment", config: {} },
+    { id: "trigger", type: "trigger" as const, label: "Order received", config: {} },
+    { id: "charge", type: "custom_task" as const, label: "Charge payment", config: {} },
   ],
   edges: [{ id: "e1", from: "trigger", to: "charge" }],
 };
@@ -194,6 +249,11 @@ test("start run: 202 + Idempotency-Key required + repeat returns 200 same run", 
 
   // Tenant B cannot read or cancel tenant A's run.
   assert.equal((await fetch(`${base}/api/runs/${firstRun.id}`, { headers: otherTenant })).status, 404);
+  const otherTenantCancel = await fetch(`${base}/api/runs/${firstRun.id}/cancel`, {
+    method: "POST",
+    headers: otherTenant,
+  });
+  assert.equal(otherTenantCancel.status, 404);
   const cancel = await fetch(`${base}/api/runs/${firstRun.id}/cancel`, { method: "POST", headers: tenant });
   assert.equal(cancel.status, 200);
   assert.equal(((await cancel.json()) as { run: { cancelRequested: boolean } }).run.cancelRequested, true);
@@ -323,4 +383,60 @@ test("versions: list + get published versions, tenant-scoped, immutable snapshot
     headers: { "x-tenant-id": "other-tenant", "x-user-id": "demo-user" },
   });
   assert.equal(otherTenant.status, 404);
+});
+
+test("update draft syncs workflow name and rejects cross-workflow Idempotency-Key reuse", async () => {
+  const wfAId = await createAndPublish();
+  const wfBId = await createAndPublish();
+
+  const renamed = await fetch(`${base}/api/workflows/${wfAId}`, {
+    method: "PUT",
+    headers: tenant,
+    body: JSON.stringify({ ...graph, name: "Renamed Fulfillment" }),
+  });
+  assert.equal(renamed.status, 200);
+  assert.equal(((await renamed.json()) as { workflow: { name: string } }).workflow.name, "Renamed Fulfillment");
+
+  const startA = await fetch(`${base}/api/workflows/${wfAId}/runs`, {
+    method: "POST",
+    headers: { ...tenant, "idempotency-key": "shared-key-conflict" },
+  });
+  assert.equal(startA.status, 202);
+
+  const conflictB = await fetch(`${base}/api/workflows/${wfBId}/runs`, {
+    method: "POST",
+    headers: { ...tenant, "idempotency-key": "shared-key-conflict" },
+  });
+  assert.equal(conflictB.status, 409);
+  assert.equal(((await conflictB.json()) as { code: string }).code, "idempotency_key_conflict");
+});
+
+test("cancellation rejects runs that have already succeeded (409 run_not_cancellable)", async () => {
+  const { InMemoryWorkflowRepository } = await import("@workflow/data");
+  const repo = new InMemoryWorkflowRepository();
+  const testApp = createApp({ repository: repo, enqueueRun: async () => {} });
+  const testServer = testApp.listen(0);
+  await new Promise<void>((resolve) => testServer.once("listening", resolve));
+  const testBase = `http://127.0.0.1:${(testServer.address() as AddressInfo).port}`;
+
+  try {
+    const wf = await repo.createWorkflow("tenant-a", graph.name, graph);
+    await repo.publishVersion("tenant-a", wf.id, "user-a");
+    const { run } = await repo.createRun("tenant-a", {
+      workflowId: wf.id,
+      version: 1,
+      idempotencyKey: "done-run-1",
+    });
+    await repo.updateRunStatus("tenant-a", run.id, "running");
+    await repo.updateRunStatus("tenant-a", run.id, "succeeded");
+
+    const cancelRes = await fetch(`${testBase}/api/runs/${run.id}/cancel`, {
+      method: "POST",
+      headers: tenant,
+    });
+    assert.equal(cancelRes.status, 409);
+    assert.equal(((await cancelRes.json()) as { code: string }).code, "run_not_cancellable");
+  } finally {
+    testServer.close();
+  }
 });
