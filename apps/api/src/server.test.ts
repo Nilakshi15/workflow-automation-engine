@@ -3,6 +3,44 @@ import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import type { Server } from "node:http";
 import { createApp } from "./app.js";
+import { sendError, zodErrors } from "./http.js";
+test("sendError returns a consistent error body", () => {
+  let statusCode = 0;
+  let responseBody: unknown;
+
+  const response = {
+    status(code: number) {
+      statusCode = code;
+      return this;
+    },
+    json(body: unknown) {
+      responseBody = body;
+      return this;
+    },
+  } as never;
+
+  sendError(response, 400, "invalid_request", "Invalid request", []);
+
+  assert.equal(statusCode, 400);
+  assert.deepEqual(responseBody, {
+    code: "invalid_request",
+    message: "Invalid request",
+  });
+});
+
+test("zodErrors converts issue paths into dotted paths", () => {
+  const result = zodErrors({
+    issues: [
+      { path: ["nodes", 0, "id"], message: "Required" },
+      { path: [], message: "Invalid input" },
+    ],
+  });
+
+  assert.deepEqual(result, [
+    { message: "Required", path: "nodes.0.id" },
+    { message: "Invalid input", path: undefined },
+  ]);
+});
 
 let server: Server;
 let base = "";
