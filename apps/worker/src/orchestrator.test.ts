@@ -676,3 +676,73 @@ test("(l) heartbeat: the orchestrator touches the run at step boundaries", async
   // 3 steps -> at least one heartbeat per step boundary.
   assert.ok(touches >= 3, `expected >= 3 heartbeats, got ${touches}`);
 });
+
+test("(m) recovered compensation order is deterministic even with tied attempt timestamps", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const chain: WorkflowDefinition = {
+    name: "Recovered order",
+    nodes: [
+      { id: "trigger", type: "trigger", config: {} },
+      { id: "s1", type: "custom_task", config: {} },
+      { id: "s2", type: "custom_task", config: {} },
+      { id: "s3", type: "custom_task", config: {} },
+      { id: "s4", type: "custom_task", config: {} },
+    ],
+    edges: [
+      { id: "e1", from: "trigger", to: "s1" },
+      { id: "e2", from: "s1", to: "s2" },
+      { id: "e3", from: "s2", to: "s3" },
+      { id: "e4", from: "s3", to: "s4" },
+    ],
+  };
+  const runId = await createRun(repo, chain, "key-recovered-order");
+  const at = new Date(); // every attempt finished in the same millisecond
+  await repo.updateRunStatus(TENANT, runId, "running");
+  // Step states recorded in scrambled order, as a store may return them.
+  for (const stepId of ["s2", "s3", "s1"]) {
+    await repo.recordStepStatus(TENANT, runId, stepId, "custom_task", "succeeded");
+    await repo.upsertStepAttempt(TENANT, runId, stepId, 1, { kind: "execute", status: "succeeded", startedAt: at, finishedAt: at });
+  }
+  await repo.recordStepStatus(TENANT, runId, "s4", "custom_task", "failed");
+  // The crashed worker had already entered compensation when it died.
+  await repo.updateRunStatus(TENANT, runId, "compensating", { error: { message: "boom" } });
+
+  const order: string[] = [];
+  const registry: HandlerRegistry = {
+    trigger: handler({}),
+    custom_task: handler({
+      execute: async () => ({ output: {} }),
+      compensate: async (c) => { order.push(c.stepId); return { output: {} }; },
+    }),
+  };
+
+  const outcome = await executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep });
+  assert.equal(outcome, "compensated");
+  assert.deepEqual(order, ["s3", "s2", "s1"]); // strict reverse execution order, ties or not
+});
+
+test("(n) cancellation requested during the final step is honoured, not overwritten by success", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const def: WorkflowDefinition = {
+    name: "Cancel at the end",
+    nodes: [
+      { id: "trigger", type: "trigger", config: {} },
+      { id: "only", type: "custom_task", config: {} },
+    ],
+    edges: [{ id: "e1", from: "trigger", to: "only" }],
+  };
+  const runId = await createRun(repo, def, "key-final-cancel");
+  const registry: HandlerRegistry = {
+    trigger: handler({}),
+    custom_task: handler({
+      execute: async () => {
+        await repo.requestRunCancellation(TENANT, runId); // user cancels mid-final-step
+        return { output: {} };
+      },
+    }),
+  };
+
+  const outcome = await executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep });
+  assert.equal(outcome, "cancelled");
+  assert.equal((await repo.getRun(TENANT, runId))?.status, "cancelled");
+});

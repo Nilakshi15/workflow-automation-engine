@@ -5,6 +5,22 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-28 — Review of integrated audit changes: ordering hardened
+
+- Reviewed the two worker changes integrated on
+  `integration/week2-week3-audit` (deterministic compensation ordering
+  after recovery; final-step cancellation check). The final-step
+  cancellation change is correct as integrated. The ordering change
+  had one flaw: with tied attempt timestamps (fast steps finishing in
+  the same millisecond) and non-execution step-state order, restored
+  compensation order was still non-deterministic.
+- Hardened here: restored order sorts by succeeded-attempt time with
+  the graph topological order as tie-breaker (execution always follows
+  topological order). Added tests (m) tied-timestamp recovered
+  compensation in strict reverse order, and (n) final-step
+  cancellation. These commits sit on top of the integrated work and
+  can be merged into the audit branch the same way.
+
 ## 2026-11-28 — Run heartbeat so active runs never look stale (Member 3)
 
 - A legitimately long-running run (e.g. several 30s wait steps) made

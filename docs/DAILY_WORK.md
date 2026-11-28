@@ -48,7 +48,8 @@ seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
 | 2026-11-26 | `b3c5ecb` | Refreshed PR #11 onto the new `dev` after PRs #12/#13 merged: conflicts resolved for the newer worker, her fixes kept, full suite re-verified |
 | 2026-11-26 | `82f0cff` | Graceful shutdown: SIGTERM aborts runs at step boundaries (`interrupted` outcome), leaving them resumable; Week 2 audit completed |
 | 2026-11-26 | `b66fd7a` | Left-behind audit fixes: published-version read endpoints (`GET /workflows/:id/versions[/:version]`) + PR template |
-| 2026-11-28 | _this commit_ | Run heartbeat (`touchRun`): active long-running runs never look stale to the recovery sweep |
+| 2026-11-28 | `b37d04d` | Run heartbeat (`touchRun`): active long-running runs never look stale to the recovery sweep |
+| 2026-11-28 | _this commit_ | Reviewed integrated audit changes; hardened recovered compensation ordering (topological tie-break) + tests for both integrated changes |
 
 ## Backlog — Member 3 only (real work, in order)
 

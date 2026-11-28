@@ -166,9 +166,33 @@ async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRu
   const attempts = await repo.listStepAttempts(tenantId, runId);
   const completedOrder: string[] = []; // succeeded steps, in execution order
   const conditionResults = new Map<string, boolean>();
-  for (const [stepId, state] of stepStates) {
-    if (state.status === "succeeded") completedOrder.push(stepId);
+  // Restore execution order deterministically after recovery (integrated
+  // from the Week 2-3 audit branch, hardened here): succeeded steps are
+  // ordered by their earliest succeeded-attempt finish time, with the
+  // graph's topological order as the tie-breaker. Timestamps alone are
+  // not enough — fast steps routinely finish within the same
+  // millisecond, and step-state storage order is not guaranteed — while
+  // execution always follows topological order, so the tie-break makes
+  // the restored order (and therefore reverse compensation) exact.
+  const topoIndex = new Map(topologicalOrder(definition).map((id, i) => [id, i] as const));
+  const succeededAtByStep = new Map<string, number>();
+  for (const attempt of attempts) {
+    if (attempt.kind === "execute" && attempt.status === "succeeded") {
+      const ts = (attempt.finishedAt ?? attempt.startedAt ?? attempt.createdAt).getTime();
+      const prev = succeededAtByStep.get(attempt.stepId);
+      if (prev === undefined || ts < prev) succeededAtByStep.set(attempt.stepId, ts);
+    }
   }
+  const succeededStepIds = [...stepStates.entries()]
+    .filter(([, state]) => state.status === "succeeded")
+    .map(([stepId]) => stepId);
+  succeededStepIds.sort((a, b) => {
+    const ta = succeededAtByStep.get(a);
+    const tb = succeededAtByStep.get(b);
+    if (ta !== undefined && tb !== undefined && ta !== tb) return ta - tb;
+    return (topoIndex.get(a) ?? 0) - (topoIndex.get(b) ?? 0);
+  });
+  completedOrder.push(...succeededStepIds);
   // Restore condition outcomes from persisted execute attempts on resume.
   for (const attempt of attempts) {
     if (attempt.kind === "execute" && attempt.status === "succeeded" && attempt.output) {
@@ -420,6 +444,10 @@ async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRu
     return compensate();
   }
 
+  // Honour cancellation requested while the final step was executing
+  // (integrated from the Week 2-3 audit branch): a cancel that lands
+  // during the last step must not be overwritten by success.
+  if (await cancellationRequested()) return cancelRun();
   await transitionRun("succeeded");
   await audit("run.succeeded");
   log.info("run.succeeded");
