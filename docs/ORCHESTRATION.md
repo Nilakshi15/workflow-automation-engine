@@ -166,3 +166,8 @@ Graceful shutdown: the worker wires SIGINT/SIGTERM to an abort
 signal; in-flight runs stop at the next step boundary with an
 `interrupted` outcome, staying `running` so recovery resumes them
 exactly where they stopped — no step duplicated or lost.
+
+While a run executes, the orchestrator heartbeats (`touchRun`) at
+every step/retry boundary, refreshing `updatedAt` without changing
+status — so the recovery sweep only ever picks up genuinely stranded
+runs, never a healthy long-running one.

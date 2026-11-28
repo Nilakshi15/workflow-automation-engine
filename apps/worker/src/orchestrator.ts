@@ -197,6 +197,14 @@ async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRu
     if (saved) stepStates.set(node.id, saved);
   };
 
+  // Heartbeat: at every boundary, prove this run is alive so the
+  // recovery sweep (which keys off `updatedAt`) never mistakes a
+  // long-running execution for a stranded one. Best-effort: a failed
+  // heartbeat must not fail the run.
+  const heartbeat = async (): Promise<void> => {
+    await repo.touchRun(tenantId, runId).catch(() => undefined);
+  };
+
   const cancellationRequested = async (): Promise<boolean> => {
     const fresh = await repo.getRun(tenantId, runId);
     return fresh?.cancelRequested === true;
@@ -342,6 +350,7 @@ async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRu
       continue;
     }
 
+    await heartbeat();
     // Cooperative cancellation: check at the safe boundary before the step.
     if (await cancellationRequested()) return cancelRun();
     // Graceful shutdown: stop before the next step, leaving the run
@@ -361,6 +370,7 @@ async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRu
 
     for (let attemptNo = priorAttempts + 1; attemptNo <= policy.maxAttempts; attemptNo++) {
       if (attemptNo > priorAttempts + 1) {
+        await heartbeat();
         // Check cancellation before each retry as well (contract 5.5/D7).
         if (await cancellationRequested()) return cancelRun();
         if (options.signal?.aborted) return interrupted();

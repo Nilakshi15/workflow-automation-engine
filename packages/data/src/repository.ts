@@ -131,6 +131,13 @@ export interface WorkflowRepository {
    */
   listStaleRuns(before: Date): Promise<RunDoc[]>;
 
+  /**
+   * Heartbeat: refresh a run's `updatedAt` without changing its status.
+   * The worker calls this at step boundaries so a legitimately
+   * long-running run never looks stale to the recovery sweep.
+   */
+  touchRun(tenantId: string, runId: string): Promise<void>;
+
   recordAuditEvent(
     tenantId: string,
     event: { actorId: string; type: string; subjectId: string; payload?: Record<string, unknown> },

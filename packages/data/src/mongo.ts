@@ -359,6 +359,10 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     return docs.map((d) => fromStored<RunDoc>(d as never)).filter((d) => d !== null);
   }
 
+  async touchRun(tenantId: string, runId: string): Promise<void> {
+    await this.runs().updateOne({ _id: runId, tenantId }, { $set: { updatedAt: new Date() } });
+  }
+
   async recordAuditEvent(
     tenantId: string,
     event: { actorId: string; type: string; subjectId: string; payload?: Record<string, unknown> },

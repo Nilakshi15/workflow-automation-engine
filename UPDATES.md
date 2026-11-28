@@ -5,6 +5,18 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-28 — Run heartbeat so active runs never look stale (Member 3)
+
+- A legitimately long-running run (e.g. several 30s wait steps) made
+  no `updatedAt` writes while executing, so after the 60s staleness
+  window the recovery sweep could mistake it for stranded and resume
+  it from another worker. Added `touchRun` to the repository
+  (memory + Mongo, tenant-scoped, status untouched) and the
+  orchestrator now heartbeats at every step and retry boundary
+  (best-effort: a failed heartbeat never fails the run).
+- Tests: repository heartbeat refresh + tenant-scoping (data 22),
+  orchestrator heartbeat count during a real run (worker 50).
+
 ## 2026-11-26 — Left-behind audit: versions read endpoints + PR template
 
 - Deep plan audit found the API surface listed `versions` routes but

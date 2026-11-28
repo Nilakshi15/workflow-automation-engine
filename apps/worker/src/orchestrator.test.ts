@@ -662,3 +662,17 @@ test("(k) graceful shutdown: abort between steps leaves the run resumable, then 
   assert.deepEqual(executed, ["trigger", "reserve", "ship"]); // trigger never re-executed
   assert.equal((await repo.getRun(TENANT, runId))?.status, "succeeded");
 });
+
+test("(l) heartbeat: the orchestrator touches the run at step boundaries", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const runId = await createRun(repo, linearDef(), "key-heartbeat");
+  let touches = 0;
+  const original = repo.touchRun.bind(repo);
+  repo.touchRun = async (tenantId: string, id: string) => { touches++; return original(tenantId, id); };
+
+  const outcome = await executeRun({ repository: repo, runId, tenantId: TENANT, sleep: noSleep });
+
+  assert.equal(outcome, "succeeded");
+  // 3 steps -> at least one heartbeat per step boundary.
+  assert.ok(touches >= 3, `expected >= 3 heartbeats, got ${touches}`);
+});

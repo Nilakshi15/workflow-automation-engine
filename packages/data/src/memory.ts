@@ -311,6 +311,11 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
       .map(clone);
   }
 
+  async touchRun(tenantId: string, runId: string): Promise<void> {
+    const run = this.runs.get(this.key(tenantId, runId));
+    if (run) run.updatedAt = new Date();
+  }
+
   async recordAuditEvent(
     tenantId: string,
     event: { actorId: string; type: string; subjectId: string; payload?: Record<string, unknown> },
