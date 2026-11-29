@@ -1,3 +1,4 @@
+import { InMemoryWorkflowRepository } from "@workflow/data";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
@@ -188,6 +189,72 @@ test("start run: 202 + Idempotency-Key required + repeat returns 200 same run", 
   });
   assert.equal(cancel.status, 200);
   assert.equal(((await cancel.json()) as { run: { cancelRequested: boolean } }).run.cancelRequested, true);
+});
+test("concurrent idempotency-key reuse across workflows returns 409", async () => {
+  class RacingRepository extends InMemoryWorkflowRepository {
+    override async getRunByIdempotencyKey() {
+      // Simulate the initial lookup missing a run created concurrently.
+      return null;
+    }
+  }
+
+  const repo = new RacingRepository();
+  const testServer = createApp({
+    repository: repo,
+    enqueueRun: async () => {},
+  }).listen(0);
+
+  await new Promise((resolve) => testServer.once("listening", resolve));
+
+  try {
+    const address = testServer.address() as AddressInfo;
+    const testBase = `http://127.0.0.1:${address.port}`;
+
+    const createWorkflow = async () => {
+      const created = await fetch(`${testBase}/api/workflows`, {
+        method: "POST",
+        headers: tenant,
+        body: JSON.stringify(graph),
+      });
+      const { workflow } = (await created.json()) as {
+        workflow: { id: string };
+      };
+
+      const published = await fetch(
+        `${testBase}/api/workflows/${workflow.id}/publish`,
+        { method: "POST", headers: tenant },
+      );
+      assert.equal(published.status, 201);
+      return workflow.id;
+    };
+
+    const workflowA = await createWorkflow();
+    const workflowB = await createWorkflow();
+
+    await repo.createRun("tenant-a", {
+      workflowId: workflowA,
+      version: 1,
+      idempotencyKey: "shared-race-key",
+    });
+
+    const response = await fetch(
+      `${testBase}/api/workflows/${workflowB}/runs`,
+      {
+        method: "POST",
+        headers: { ...tenant, "idempotency-key": "shared-race-key" },
+      },
+    );
+
+    assert.equal(response.status, 409);
+    assert.equal(
+      ((await response.json()) as { code: string }).code,
+      "idempotency_key_conflict",
+    );
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      testServer.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
 });
 
 test("starting a run of an unpublished workflow is a 409", async () => {

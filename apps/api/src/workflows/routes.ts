@@ -255,6 +255,15 @@ export function createWorkflowRouter(deps: ApiDependencies): Router {
       version: versionNumber,
       idempotencyKey,
     });
+        if (run.workflowId !== workflow.id) {
+      sendError(
+        response,
+        409,
+        "idempotency_key_conflict",
+        "Idempotency-Key has already been used for a different workflow.",
+      );
+      return;
+    }
     if (created) {
       try {
         await deps.enqueueRun({ runId: run.id, tenantId });
