@@ -5,6 +5,16 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-11-30 — Week 3 kickoff: executable demo scenarios
+
+- `apps/worker/src/demo.test.ts`: the three Week 3 review scenarios
+  (success, retry-then-success, compensated failure) run through the
+  real handler registry, so the demo is rehearsed by CI on every run.
+  Worker suite 55. Walkthrough: `docs/WEEK3_DEMO.md` (plus cancel,
+  restart-recovery, and duplicate-delivery highlights).
+- `docs/API_CONTRACT.md`: endpoint status table synced — implemented
+  endpoints no longer marked "Planned"; trace-events endpoint listed.
+
 ## 2026-11-28 — Review of integrated audit changes: ordering hardened
 
 - Reviewed the two worker changes integrated on
