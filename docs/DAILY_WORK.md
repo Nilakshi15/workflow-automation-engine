@@ -52,7 +52,8 @@ seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
 | 2026-11-28 | `6efb459` | Reviewed integrated audit changes; hardened recovered compensation ordering (topological tie-break) + tests for both integrated changes |
 | 2026-11-30 | `7b69cb0`, `843253d` | Week 3 kickoff: executable demo scenarios (success / retry / compensated failure) with real handlers + `docs/WEEK3_DEMO.md`; API contract status table synced to Implemented |
 | 2026-12-01 | `85a2580` | Unregistered step kind fails the run terminally (step failed + compensation) instead of stranding it in `running` |
-| 2026-12-01 | _this commit_ | Bounded-concurrency recovery sweep (`RECOVERY_SWEEP_CONCURRENCY`, default 4) with stable result ordering |
+| 2026-12-01 | `3e44252` | Bounded-concurrency recovery sweep (`RECOVERY_SWEEP_CONCURRENCY`, default 4) with stable result ordering |
+| 2026-12-01 | _this commit_ | Recovery sweep metrics (`recovery.sweep_metrics`: total / byOutcome / durationMs) logged for startup + periodic sweeps |
 
 ## Backlog — Member 3 only (real work, in order)
 

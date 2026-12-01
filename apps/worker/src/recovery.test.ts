@@ -130,3 +130,32 @@ describe("recoverStaleRuns concurrency", () => {
     assert.equal((await repo.getRun("tenant-a", id))?.status, "succeeded");
   });
 });
+
+describe("recovery sweep metrics", () => {
+  it("reports total, per-outcome counts, and duration for each sweep", async () => {
+    const { summarizeRecovery } = await import("./recovery.js");
+    const summary = summarizeRecovery(
+      [
+        { runId: "1", tenantId: "t", outcome: "succeeded" },
+        { runId: "2", tenantId: "t", outcome: "succeeded" },
+        { runId: "3", tenantId: "t", outcome: "compensated" },
+        { runId: "4", tenantId: "t", outcome: "error", error: "x" },
+      ],
+      123,
+    );
+    assert.deepEqual(summary, { total: 4, byOutcome: { succeeded: 2, compensated: 1, error: 1 }, durationMs: 123 });
+
+    const repo = new InMemoryWorkflowRepository();
+    await seedRun(repo, 10 * 60_000);
+    let captured: unknown = null;
+    await recoverStaleRuns(repo, {
+      staleAfterMs: 60_000,
+      now: () => new Date(Date.now() + 10 * 60_000),
+      onMetrics: (m) => { captured = m; },
+    });
+    const metrics = captured as { total: number; byOutcome: Record<string, number>; durationMs: number };
+    assert.equal(metrics.total, 1);
+    assert.equal(metrics.byOutcome.succeeded, 1);
+    assert.ok(metrics.durationMs >= 0);
+  });
+});

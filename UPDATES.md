@@ -5,6 +5,16 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-12-01 — Recovery sweep metrics (Member 3)
+
+- Every sweep now reports `{ total, byOutcome, durationMs }`
+  (via `onMetrics`, logged as `recovery.sweep_metrics` by the worker
+  for both startup and periodic sweeps), so an outage backlog is
+  observable at a glance: how many runs were stranded, how they
+  ended, and how long recovery took.
+- Tested: summary aggregation (mixed outcomes) and a live sweep
+  capture. Worker suite 59.
+
 ## 2026-12-01 — Bounded-concurrency recovery sweep (Member 3)
 
 - After an outage the stale-run backlog can be large; the sweep
