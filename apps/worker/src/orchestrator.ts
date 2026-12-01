@@ -166,7 +166,15 @@ async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRu
   const attempts = await repo.listStepAttempts(tenantId, runId);
   const completedOrder: string[] = []; // succeeded steps, in execution order
   const conditionResults = new Map<string, boolean>();
-  // Restore execution completion order from persisted succeeded execute attempts (falling back to stepStates order).
+  // Restore execution order deterministically after recovery (integrated
+  // from the Week 2-3 audit branch, hardened here): succeeded steps are
+  // ordered by their earliest succeeded-attempt finish time, with the
+  // graph's topological order as the tie-breaker. Timestamps alone are
+  // not enough — fast steps routinely finish within the same
+  // millisecond, and step-state storage order is not guaranteed — while
+  // execution always follows topological order, so the tie-break makes
+  // the restored order (and therefore reverse compensation) exact.
+  const topoIndex = new Map(topologicalOrder(definition).map((id, i) => [id, i] as const));
   const succeededAtByStep = new Map<string, number>();
   for (const attempt of attempts) {
     if (attempt.kind === "execute" && attempt.status === "succeeded") {
@@ -182,7 +190,7 @@ async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRu
     const ta = succeededAtByStep.get(a);
     const tb = succeededAtByStep.get(b);
     if (ta !== undefined && tb !== undefined && ta !== tb) return ta - tb;
-    return 0;
+    return (topoIndex.get(a) ?? 0) - (topoIndex.get(b) ?? 0);
   });
   completedOrder.push(...succeededStepIds);
   // Restore condition outcomes from persisted execute attempts on resume.
@@ -375,7 +383,22 @@ async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRu
     // Deadline: same safe boundary — never start a step out of budget.
     if (deadlineExceeded()) return failByDeadline();
 
-    const handler = getHandler(node.type, registry); // throws if unregistered
+    // An unregistered step kind is a terminal step failure, not a
+    // stranded run: previously this throw escaped executeRun, leaving
+    // the run `running` forever while the recovery sweep re-threw on
+    // it every cycle. Fail the step, record the reason, compensate.
+    let handler: ReturnType<typeof getHandler>;
+    try {
+      handler = getHandler(node.type, registry);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await setStepStatus(node, "running");
+      await setStepStatus(node, "failed");
+      await repo.updateRunStatus(tenantId, runId, "running", { error: { message } }).catch(() => null);
+      await audit("run.failed", { reason: "unregistered_step_kind", stepId: nodeId });
+      log.error("step.unregistered_kind", { stepId: nodeId, kind: node.type, error: message });
+      return compensate();
+    }
     await setStepStatus(node, "running");
 
     const priorAttempts = attempts.filter(
@@ -436,7 +459,9 @@ async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRu
     return compensate();
   }
 
-  // Honour cancellation requested while the final step was executing.
+  // Honour cancellation requested while the final step was executing
+  // (integrated from the Week 2-3 audit branch): a cancel that lands
+  // during the last step must not be overwritten by success.
   if (await cancellationRequested()) return cancelRun();
   await transitionRun("succeeded");
   await audit("run.succeeded");

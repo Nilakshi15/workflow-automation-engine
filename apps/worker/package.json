@@ -7,7 +7,7 @@
     "dev": "tsx watch src/main.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/main.js",
-    "test": "tsc -p tsconfig.json && node --test dist/handlers.test.js dist/state.test.js dist/backoff.test.js dist/orchestrator.test.js dist/recovery.test.js dist/logger.test.js"
+    "test": "tsc -p tsconfig.json && node --test dist/handlers.test.js dist/state.test.js dist/backoff.test.js dist/orchestrator.test.js dist/recovery.test.js dist/logger.test.js dist/demo.test.js"
   },
   "dependencies": {
     "@workflow/config": "*",

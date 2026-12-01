@@ -34,7 +34,7 @@ async function start(): Promise<void> {
   // (lost enqueue / crash mid-run). Non-fatal by design — a recovery
   // failure must never stop the worker from consuming new jobs.
   try {
-    const recovered = await recoverStaleRuns(repository, { logger: log, maxRunDurationMs: config.RUN_DEADLINE_MS });
+    const recovered = await recoverStaleRuns(repository, { logger: log, maxRunDurationMs: config.RUN_DEADLINE_MS, concurrency: config.RECOVERY_SWEEP_CONCURRENCY });
     if (recovered.length) {
       log.info("recovery.sweep_completed", {
         recovered: recovered.map((r) => ({ runId: r.runId, tenantId: r.tenantId, outcome: r.outcome })),
@@ -49,6 +49,7 @@ async function start(): Promise<void> {
   const stopPeriodicRecovery = startPeriodicRecovery(repository, {
     intervalMs: config.RECOVERY_SWEEP_INTERVAL_MS,
     maxRunDurationMs: config.RUN_DEADLINE_MS,
+    concurrency: config.RECOVERY_SWEEP_CONCURRENCY,
     onRecovered: (results) =>
       log.info("recovery.periodic_completed", {
         recovered: results.map((r) => ({ runId: r.runId, tenantId: r.tenantId, outcome: r.outcome })),

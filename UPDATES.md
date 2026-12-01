@@ -5,6 +5,55 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-12-01 — Bounded-concurrency recovery sweep (Member 3)
+
+- After an outage the stale-run backlog can be large; the sweep
+  resumed runs strictly one-by-one, making recovery itself the
+  bottleneck. `recoverStaleRuns` now uses a bounded worker pool
+  (`concurrency`, default 4, max 32; worker config
+  `RECOVERY_SWEEP_CONCURRENCY`) with results returned in stale-list
+  order regardless of completion order. `concurrency: 1` keeps the
+  old sequential behaviour.
+- Tests: 6-run backlog resumed with concurrency 3 (all succeed,
+  order stable) and a sequential-mode pass. Worker suite 58.
+
+## 2026-12-01 — Unregistered step kind no longer strands runs (Member 3)
+
+- If a step kind had no registered handler (e.g. a bad deploy),
+  `getHandler` threw outside the attempt loop: the run stayed
+  `running` forever and the recovery sweep re-threw on it every
+  cycle. It is now a terminal step failure — step marked failed,
+  reason recorded on the run, `run.failed` audited with
+  `reason: "unregistered_step_kind"`, completed steps compensated.
+- Test `(o)`: missing-handler run ends `failed` (never stuck), and a
+  later execution pass reports `already-terminal`. Worker suite 56.
+
+## 2026-11-30 — Week 3 kickoff: executable demo scenarios
+
+- `apps/worker/src/demo.test.ts`: the three Week 3 review scenarios
+  (success, retry-then-success, compensated failure) run through the
+  real handler registry, so the demo is rehearsed by CI on every run.
+  Worker suite 55. Walkthrough: `docs/WEEK3_DEMO.md` (plus cancel,
+  restart-recovery, and duplicate-delivery highlights).
+- `docs/API_CONTRACT.md`: endpoint status table synced — implemented
+  endpoints no longer marked "Planned"; trace-events endpoint listed.
+
+## 2026-11-28 — Review of integrated audit changes: ordering hardened
+
+- Reviewed the two worker changes integrated on
+  `integration/week2-week3-audit` (deterministic compensation ordering
+  after recovery; final-step cancellation check). The final-step
+  cancellation change is correct as integrated. The ordering change
+  had one flaw: with tied attempt timestamps (fast steps finishing in
+  the same millisecond) and non-execution step-state order, restored
+  compensation order was still non-deterministic.
+- Hardened here: restored order sorts by succeeded-attempt time with
+  the graph topological order as tie-breaker (execution always follows
+  topological order). Added tests (m) tied-timestamp recovered
+  compensation in strict reverse order, and (n) final-step
+  cancellation. These commits sit on top of the integrated work and
+  can be merged into the audit branch the same way.
+
 ## 2026-11-28 — Run heartbeat so active runs never look stale (Member 3)
 
 - A legitimately long-running run (e.g. several 30s wait steps) made
