@@ -5,6 +5,18 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-12-01 — Bounded-concurrency recovery sweep (Member 3)
+
+- After an outage the stale-run backlog can be large; the sweep
+  resumed runs strictly one-by-one, making recovery itself the
+  bottleneck. `recoverStaleRuns` now uses a bounded worker pool
+  (`concurrency`, default 4, max 32; worker config
+  `RECOVERY_SWEEP_CONCURRENCY`) with results returned in stale-list
+  order regardless of completion order. `concurrency: 1` keeps the
+  old sequential behaviour.
+- Tests: 6-run backlog resumed with concurrency 3 (all succeed,
+  order stable) and a sequential-mode pass. Worker suite 58.
+
 ## 2026-12-01 — Unregistered step kind no longer strands runs (Member 3)
 
 - If a step kind had no registered handler (e.g. a bad deploy),
