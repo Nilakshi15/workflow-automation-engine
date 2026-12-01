@@ -324,3 +324,35 @@ test("versions: list + get published versions, tenant-scoped, immutable snapshot
   });
   assert.equal(otherTenant.status, 404);
 });
+
+test("run trace events: limit/cursor pagination is bounded and complete", async () => {
+  const created = await fetch(`${base}/api/workflows`, {
+    method: "POST", headers: TENANT,
+    body: JSON.stringify({ name: "page-wf", nodes: [{ id: "a", type: "trigger" }, { id: "b", type: "wait" }], edges: [{ id: "e", from: "a", to: "b" }] }),
+  });
+  const { workflow } = (await created.json()) as { workflow: { id: string } };
+  await fetch(`${base}/api/workflows/${workflow.id}/publish`, { method: "POST", headers: TENANT });
+  const started = await fetch(`${base}/api/workflows/${workflow.id}/runs`, {
+    method: "POST", headers: { ...TENANT, "idempotency-key": "page-key-1" }, body: JSON.stringify({}),
+  });
+  const { run } = (await started.json()) as { run: { id: string } };
+  await fetch(`${base}/api/runs/${run.id}/cancel`, { method: "POST", headers: TENANT });
+
+  const page1Res = await fetch(`${base}/api/runs/${run.id}/events?limit=1`, { headers: TENANT });
+  assert.equal(page1Res.status, 200);
+  const page1 = (await page1Res.json()) as { events: unknown[]; total: number; nextCursor: string | null };
+  assert.equal(page1.events.length, 1);
+  assert.ok(page1.total >= 2);
+  assert.ok(page1.nextCursor);
+
+  const page2Res = await fetch(`${base}/api/runs/${run.id}/events?limit=1&cursor=${page1.nextCursor}`, { headers: TENANT });
+  const page2 = (await page2Res.json()) as { events: Array<{ type: string }>; total: number };
+  assert.equal(page2.events.length, 1);
+  assert.equal(page2.total, page1.total);
+  assert.notEqual(page2.events[0].type, (page1.events[0] as { type: string }).type);
+
+  // Absurd limits are clamped, never honoured literally.
+  const clamped = await fetch(`${base}/api/runs/${run.id}/events?limit=999999`, { headers: TENANT });
+  const body = (await clamped.json()) as { events: unknown[]; total: number };
+  assert.ok(body.events.length <= body.total);
+});

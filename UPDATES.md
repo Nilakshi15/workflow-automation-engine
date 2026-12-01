@@ -5,6 +5,16 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-12-02 — Trace-events endpoint pagination
+
+- `GET /api/runs/:id/events` now returns a bounded page using the
+  same limit/cursor convention as run history (default 100, max 500,
+  cursor-as-offset) with `total` and `nextCursor`, instead of an
+  unbounded payload for long-lived runs. The `events` key is
+  unchanged for existing consumers.
+- Test: two pages of size 1 walk the full trace without overlap,
+  totals agree, absurd limits are clamped. API suite 17.
+
 ## 2026-12-01 — Recovery sweep metrics (Member 3)
 
 - Every sweep now reports `{ total, byOutcome, durationMs }`

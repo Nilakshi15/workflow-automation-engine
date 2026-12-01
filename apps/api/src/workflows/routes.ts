@@ -413,17 +413,29 @@ export function createRunsRouter(deps: ApiDependencies): Router {
       sendError(response, 404, "run_not_found", "Run not found.");
       return;
     }
-    const events = (await repo.listAuditEvents(tenantId, run.id))
-      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
-      .map((e) => ({
-        id: e.id,
-        type: e.type,
-        actorId: e.actorId,
-        subjectId: e.subjectId,
-        createdAt: iso(e.createdAt),
-        payload: e.payload ?? null,
-      }));
-    response.json({ events });
+    // Bounded page, same limit/cursor convention as run history
+    // (Section 5.3): a long-lived run can accumulate many events, so
+    // the response is capped instead of growing without limit.
+    const limitRaw = Number(request.query.limit ?? 100);
+    const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.trunc(limitRaw), 1), 500) : 100;
+    const offset = Math.max(Number.parseInt((request.query.cursor as string) ?? "0", 10) || 0, 0);
+
+    const all = (await repo.listAuditEvents(tenantId, run.id))
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    const events = all.slice(offset, offset + limit).map((e) => ({
+      id: e.id,
+      type: e.type,
+      actorId: e.actorId,
+      subjectId: e.subjectId,
+      createdAt: iso(e.createdAt),
+      payload: e.payload ?? null,
+    }));
+    const nextOffset = offset + limit;
+    response.json({
+      events,
+      total: all.length,
+      nextCursor: nextOffset < all.length ? String(nextOffset) : null,
+    });
   });
 
   // --- Request cancellation (Section 5.5; worker finalizes it) ---------
