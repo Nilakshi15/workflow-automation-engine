@@ -383,7 +383,22 @@ async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRu
     // Deadline: same safe boundary — never start a step out of budget.
     if (deadlineExceeded()) return failByDeadline();
 
-    const handler = getHandler(node.type, registry); // throws if unregistered
+    // An unregistered step kind is a terminal step failure, not a
+    // stranded run: previously this throw escaped executeRun, leaving
+    // the run `running` forever while the recovery sweep re-threw on
+    // it every cycle. Fail the step, record the reason, compensate.
+    let handler: ReturnType<typeof getHandler>;
+    try {
+      handler = getHandler(node.type, registry);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await setStepStatus(node, "running");
+      await setStepStatus(node, "failed");
+      await repo.updateRunStatus(tenantId, runId, "running", { error: { message } }).catch(() => null);
+      await audit("run.failed", { reason: "unregistered_step_kind", stepId: nodeId });
+      log.error("step.unregistered_kind", { stepId: nodeId, kind: node.type, error: message });
+      return compensate();
+    }
     await setStepStatus(node, "running");
 
     const priorAttempts = attempts.filter(

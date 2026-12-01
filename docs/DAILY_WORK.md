@@ -50,7 +50,8 @@ seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
 | 2026-11-26 | `b66fd7a` | Left-behind audit fixes: published-version read endpoints (`GET /workflows/:id/versions[/:version]`) + PR template |
 | 2026-11-28 | `b37d04d` | Run heartbeat (`touchRun`): active long-running runs never look stale to the recovery sweep |
 | 2026-11-28 | `6efb459` | Reviewed integrated audit changes; hardened recovered compensation ordering (topological tie-break) + tests for both integrated changes |
-| 2026-11-30 | _these commits_ | Week 3 kickoff: executable demo scenarios (success / retry / compensated failure) with real handlers + `docs/WEEK3_DEMO.md`; API contract status table synced to Implemented |
+| 2026-11-30 | `7b69cb0`, `843253d` | Week 3 kickoff: executable demo scenarios (success / retry / compensated failure) with real handlers + `docs/WEEK3_DEMO.md`; API contract status table synced to Implemented |
+| 2026-12-01 | _this commit_ | Unregistered step kind fails the run terminally (step failed + compensation) instead of stranding it in `running` |
 
 ## Backlog — Member 3 only (real work, in order)
 

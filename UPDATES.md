@@ -5,6 +5,17 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-12-01 — Unregistered step kind no longer strands runs (Member 3)
+
+- If a step kind had no registered handler (e.g. a bad deploy),
+  `getHandler` threw outside the attempt loop: the run stayed
+  `running` forever and the recovery sweep re-threw on it every
+  cycle. It is now a terminal step failure — step marked failed,
+  reason recorded on the run, `run.failed` audited with
+  `reason: "unregistered_step_kind"`, completed steps compensated.
+- Test `(o)`: missing-handler run ends `failed` (never stuck), and a
+  later execution pass reports `already-terminal`. Worker suite 56.
+
 ## 2026-11-30 — Week 3 kickoff: executable demo scenarios
 
 - `apps/worker/src/demo.test.ts`: the three Week 3 review scenarios

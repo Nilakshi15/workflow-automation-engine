@@ -746,3 +746,24 @@ test("(n) cancellation requested during the final step is honoured, not overwrit
   assert.equal(outcome, "cancelled");
   assert.equal((await repo.getRun(TENANT, runId))?.status, "cancelled");
 });
+
+test("(o) unregistered step kind fails the run terminally instead of stranding it", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const runId = await createRun(repo, linearDef(), "key-unregistered");
+  // Registry deliberately missing custom_task (e.g. a bad deploy).
+  const registry: HandlerRegistry = { trigger: handler({}) };
+
+  const outcome = await executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep });
+
+  assert.equal(outcome, "failed"); // trigger has no compensate handler
+  const run = await repo.getRun(TENANT, runId);
+  assert.equal(run?.status, "failed"); // NOT stuck in running
+  assert.match(run?.error?.message ?? "", /No registered handler for step kind 'custom_task'/);
+  const states = new Map((await repo.listStepStates(TENANT, runId)).map((s) => [s.stepId, s.status]));
+  assert.equal(states.get("trigger"), "succeeded");
+  assert.equal(states.get("reserve"), "failed");
+  // And a later recovery pass does not resurrect or re-throw on it:
+  // the run is terminal, so executeRun reports already-terminal.
+  const again = await executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep });
+  assert.equal(again, "already-terminal");
+});
