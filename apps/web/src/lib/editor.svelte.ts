@@ -1,15 +1,18 @@
 import type { Edge, Node } from "@xyflow/svelte";
-import type { WorkflowDefinition } from "@workflow/shared";
+import type { RunStatus, WorkflowDefinition } from "@workflow/shared";
 import {
+
   ApiError,
   TERMINAL_RUN_STATUSES,
   createWorkflow,
   getRun,
+  listRuns,
   publishWorkflow,
   saveWorkflow,
   startRun,
   validateWorkflow,
   type RunDetail,
+  type RunSummary,
   type ValidationResult,
 } from "./api";
 import { horizontal, sampleEdges, sampleNodes, type StepNodeData } from "./sample";
@@ -27,6 +30,10 @@ export class WorkflowEditor {
   latestVersion = $state<number | null>(null);
   /** Latest run detail, polled every 2s until terminal (contract Section 8). */
   run = $state<RunDetail | null>(null);
+    runHistory = $state<RunSummary[]>([]);
+  historyStatusFilter = $state<RunStatus | "all">("all");
+  historyLoading = $state(false);
+  historyError = $state<string | null>(null);
   actionError = $state<string | null>(null);
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -50,6 +57,38 @@ export class WorkflowEditor {
 
   clearValidation() {
     this.validation = null;
+  }
+
+    async loadRunHistory(): Promise<void> {
+    this.historyLoading = true;
+    this.historyError = null;
+
+    try {
+      const params =
+        this.historyStatusFilter === "all"
+          ? {}
+          : { status: this.historyStatusFilter };
+
+      const response = await listRuns(params);
+      this.runHistory = response.runs;
+    } catch (error) {
+      this.historyError =
+        error instanceof Error ? error.message : "Unable to load run history.";
+    } finally {
+      this.historyLoading = false;
+    }
+  }
+
+    async openRun(runId: string): Promise<void> {
+    this.historyError = null;
+
+    try {
+      this.run = (await getRun(runId)).run;
+      this.schedulePoll();
+    } catch (error) {
+      this.historyError =
+        error instanceof Error ? error.message : "Unable to load this run.";
+    }
   }
 
   toDefinition(): WorkflowDefinition {
@@ -116,7 +155,9 @@ export class WorkflowEditor {
     try {
       const { run } = await startRun(this.workflowId!, crypto.randomUUID());
       this.run = run;
-      this.schedulePoll();
+void this.loadRunHistory();
+this.schedulePoll();
+
     } catch (error) {
       this.reportError(error);
     } finally {

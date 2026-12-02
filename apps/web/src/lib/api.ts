@@ -1,4 +1,4 @@
-import type { DefinitionIssue, ValidateWorkflowResponse, WorkflowDefinition } from "@workflow/shared";
+import type { RunStatus, DefinitionIssue, ValidateWorkflowResponse, WorkflowDefinition } from "@workflow/shared";
 
 export type ValidationResult =
   | { valid: true; nodeCount: number }
@@ -89,6 +89,21 @@ export interface RunDetail {
   error: { message: string } | null;
   steps: RunStep[];
 }
+export interface RunSummary {
+  id: string;
+  workflowId: string;
+  versionNumber: number;
+  status: RunStatus;
+  cancelRequested: boolean;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface RunHistoryResponse {
+  runs: RunSummary[];
+  nextCursor: string | null;
+}
 
 export class ApiError extends Error {
   constructor(
@@ -144,6 +159,22 @@ export function getRun(runId: string): Promise<{ run: RunDetail }> {
   return apiFetch(`/api/runs/${runId}`);
 }
 
+export function listRuns(params: {
+  status?: RunStatus;
+  workflowId?: string;
+  limit?: number;
+  cursor?: string;
+} = {}): Promise<RunHistoryResponse> {
+  const query = new URLSearchParams();
+
+  if (params.status) query.set("status", params.status);
+  if (params.workflowId) query.set("workflowId", params.workflowId);
+  if (params.limit !== undefined) query.set("limit", String(params.limit));
+  if (params.cursor) query.set("cursor", params.cursor);
+
+  const suffix = query.size > 0 ? `?${query.toString()}` : "";
+  return apiFetch(`/api/runs${suffix}`);
+}
 export function cancelRun(runId: string): Promise<{ run: RunDetail }> {
   return apiFetch(`/api/runs/${runId}/cancel`, { method: "POST" });
 }
