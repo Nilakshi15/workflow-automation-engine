@@ -5,6 +5,13 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-12-03 — One-command demo rehearsal
+
+- Added root `npm run demo`: builds the repo, then runs the demo,
+  recovery, and orchestrator suites — the exact scenarios rehearsed
+  for the Week 3 checkpoint (success / retry / compensated failure,
+  plus restart recovery and duplicate delivery). Verified locally.
+
 ## 2026-12-02 — Trace-events endpoint pagination
 
 - `GET /api/runs/:id/events` now returns a bounded page using the
