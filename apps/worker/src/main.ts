@@ -3,7 +3,7 @@ import { Redis } from "ioredis";
 import { loadWorkerConfig } from "@workflow/config";
 import { connectWorkflowRepository } from "@workflow/data";
 import { executeRun } from "./orchestrator.js";
-import { recoverStaleRuns, startPeriodicRecovery } from "./recovery.js";
+import { recoverStaleRuns, startPeriodicRecovery, type RecoverySweepMetrics } from "./recovery.js";
 import { createStructuredLogger } from "./logger.js";
 
 const log = createStructuredLogger({ context: { service: "worker" } });
@@ -34,7 +34,10 @@ async function start(): Promise<void> {
   // (lost enqueue / crash mid-run). Non-fatal by design — a recovery
   // failure must never stop the worker from consuming new jobs.
   try {
-    const recovered = await recoverStaleRuns(repository, { logger: log, maxRunDurationMs: config.RUN_DEADLINE_MS, concurrency: config.RECOVERY_SWEEP_CONCURRENCY });
+    const recovered = await recoverStaleRuns(repository, {
+      logger: log, maxRunDurationMs: config.RUN_DEADLINE_MS, concurrency: config.RECOVERY_SWEEP_CONCURRENCY,
+      onMetrics: (m: RecoverySweepMetrics) => log.info("recovery.sweep_metrics", { ...m }),
+    });
     if (recovered.length) {
       log.info("recovery.sweep_completed", {
         recovered: recovered.map((r) => ({ runId: r.runId, tenantId: r.tenantId, outcome: r.outcome })),
@@ -50,6 +53,7 @@ async function start(): Promise<void> {
     intervalMs: config.RECOVERY_SWEEP_INTERVAL_MS,
     maxRunDurationMs: config.RUN_DEADLINE_MS,
     concurrency: config.RECOVERY_SWEEP_CONCURRENCY,
+    onMetrics: (m) => log.info("recovery.sweep_metrics", { ...m, periodic: true }),
     onRecovered: (results) =>
       log.info("recovery.periodic_completed", {
         recovered: results.map((r) => ({ runId: r.runId, tenantId: r.tenantId, outcome: r.outcome })),

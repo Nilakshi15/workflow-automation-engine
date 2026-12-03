@@ -6,7 +6,7 @@ executable test (`apps/worker/src/demo.test.ts`, real handlers), so
 the demo is rehearsed by CI on every run:
 
 ```bash
-npm run build && npm test -w @workflow/worker   # demo 1/2/3 included
+npm run demo   # builds, then runs the demo + recovery + orchestrator suites
 ```
 
 ## Scenario 1 — Success
