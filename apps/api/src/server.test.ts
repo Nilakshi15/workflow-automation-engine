@@ -356,3 +356,19 @@ test("run trace events: limit/cursor pagination is bounded and complete", async 
   const body = (await clamped.json()) as { events: unknown[]; total: number };
   assert.ok(body.events.length <= body.total);
 });
+
+test("update draft: renaming in the draft renames the workflow", async () => {
+  const created = await fetch(`${base}/api/workflows`, {
+    method: "POST", headers: TENANT,
+    body: JSON.stringify({ name: "Initial Name", nodes: [{ id: "a", type: "trigger" }, { id: "b", type: "wait" }], edges: [{ id: "e", from: "a", to: "b" }] }),
+  });
+  const { workflow } = (await created.json()) as { workflow: { id: string } };
+  const renamed = await fetch(`${base}/api/workflows/${workflow.id}`, {
+    method: "PUT", headers: TENANT,
+    body: JSON.stringify({ name: "Renamed Workflow", nodes: [{ id: "a", type: "trigger" }, { id: "b", type: "wait" }], edges: [{ id: "e", from: "a", to: "b" }] }),
+  });
+  assert.equal(renamed.status, 200);
+  assert.equal(((await renamed.json()) as { workflow: { name: string } }).workflow.name, "Renamed Workflow");
+  const fetched = await fetch(`${base}/api/workflows/${workflow.id}`, { headers: TENANT });
+  assert.equal(((await fetched.json()) as { workflow: { name: string } }).workflow.name, "Renamed Workflow");
+});

@@ -173,7 +173,7 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     assertValidDraft(draft);
     const doc = await this.workflows().findOneAndUpdate(
       { _id: workflowId, tenantId },
-      { $set: { draft, updatedAt: new Date() } },
+      { $set: { name: draft.name, draft, updatedAt: new Date() } },
       { returnDocument: "after" },
     );
     return fromStored<WorkflowDoc>(doc as never);
