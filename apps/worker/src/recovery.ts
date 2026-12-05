@@ -21,17 +21,48 @@ export type RecoveryResult = {
   error?: string;
 };
 
+/** Summary of one sweep, for logs/metrics: how the backlog fared. */
+export interface RecoverySweepMetrics {
+  /** Stale runs found by this sweep. */
+  total: number;
+  /** Counts keyed by outcome (succeeded / compensated / error / ...). */
+  byOutcome: Record<string, number>;
+  /** Wall-clock duration of the sweep itself, in milliseconds. */
+  durationMs: number;
+}
+
+export function summarizeRecovery(results: RecoveryResult[], durationMs: number): RecoverySweepMetrics {
+  const byOutcome: Record<string, number> = {};
+  for (const r of results) byOutcome[r.outcome] = (byOutcome[r.outcome] ?? 0) + 1;
+  return { total: results.length, byOutcome, durationMs };
+}
+
 export async function recoverStaleRuns(
   repository: WorkflowRepository,
-  options: { staleAfterMs?: number; now?: () => Date; logger?: StructuredLogger; maxRunDurationMs?: number } = {},
+  options: {
+    staleAfterMs?: number;
+    now?: () => Date;
+    logger?: StructuredLogger;
+    maxRunDurationMs?: number;
+    /**
+     * How many stale runs to resume in parallel. After an outage the
+     * backlog can be large; resuming strictly one-by-one makes the
+     * sweep itself the bottleneck, while unbounded parallelism would
+     * stampede the database. Default 4, minimum 1 (sequential).
+     * Results are always returned in stale-list order.
+     */
+    concurrency?: number;
+    /** Called once per sweep with backlog metrics (logs/dashboards). */
+    onMetrics?: (metrics: RecoverySweepMetrics) => void;
+  } = {},
 ): Promise<RecoveryResult[]> {
   const staleAfterMs = options.staleAfterMs ?? 60_000;
   const now = options.now ?? (() => new Date());
   const cutoff = new Date(now().getTime() - staleAfterMs);
   const stale = await repository.listStaleRuns(cutoff);
+  const concurrency = Math.max(1, Math.min(Math.floor(options.concurrency ?? 4), 32));
 
-  const results: RecoveryResult[] = [];
-  for (const run of stale) {
+  const recoverOne = async (run: (typeof stale)[number]): Promise<RecoveryResult> => {
     try {
       await repository
         .recordAuditEvent(run.tenantId, {
@@ -42,16 +73,30 @@ export async function recoverStaleRuns(
         })
         .catch(() => null);
       const outcome = await executeRun({ repository, runId: run.id, tenantId: run.tenantId, logger: options.logger, maxRunDurationMs: options.maxRunDurationMs });
-      results.push({ runId: run.id, tenantId: run.tenantId, outcome });
+      return { runId: run.id, tenantId: run.tenantId, outcome };
     } catch (error) {
-      results.push({
+      return {
         runId: run.id,
         tenantId: run.tenantId,
         outcome: "error",
         error: error instanceof Error ? error.message : String(error),
-      });
+      };
     }
-  }
+  };
+
+  // Bounded worker pool: `concurrency` lanes pull from the stale list;
+  // each result lands at its original index, so ordering is stable.
+  const sweepStartedAt = Date.now();
+  const results: RecoveryResult[] = new Array(stale.length);
+  let nextIndex = 0;
+  const lanes = Array.from({ length: Math.min(concurrency, stale.length) }, async () => {
+    while (nextIndex < stale.length) {
+      const index = nextIndex++;
+      results[index] = await recoverOne(stale[index]);
+    }
+  });
+  await Promise.all(lanes);
+  options.onMetrics?.(summarizeRecovery(results, Date.now() - sweepStartedAt));
   return results;
 }
 
@@ -69,6 +114,8 @@ export function startPeriodicRecovery(
     intervalMs?: number;
     staleAfterMs?: number;
     maxRunDurationMs?: number;
+    concurrency?: number;
+    onMetrics?: (metrics: RecoverySweepMetrics) => void;
     onError?: (error: unknown) => void;
     onRecovered?: (results: RecoveryResult[]) => void;
   } = {},
@@ -78,7 +125,12 @@ export function startPeriodicRecovery(
   const timer = setInterval(() => {
     if (sweeping) return; // skip tick: previous sweep still running
     sweeping = true;
-    recoverStaleRuns(repository, { staleAfterMs: options.staleAfterMs, maxRunDurationMs: options.maxRunDurationMs })
+    recoverStaleRuns(repository, {
+      staleAfterMs: options.staleAfterMs,
+      maxRunDurationMs: options.maxRunDurationMs,
+      concurrency: options.concurrency,
+      onMetrics: options.onMetrics,
+    })
       .then((results) => {
         if (results.length) options.onRecovered?.(results);
       })

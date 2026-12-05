@@ -94,3 +94,65 @@ describe("recoverStaleRuns with a compensating run", () => {
     assert.equal(attempts.filter((a) => a.kind === "compensate" && a.status === "succeeded").length, 1);
   });
 });
+
+describe("recoverStaleRuns concurrency", () => {
+  it("resumes a backlog of stale runs in parallel (bounded), all to completion", async () => {
+    const repo = new InMemoryWorkflowRepository();
+    const ids: string[] = [];
+    for (let i = 0; i < 6; i++) ids.push(await seedRun(repo, 10 * 60_000));
+
+    const results = await recoverStaleRuns(repo, {
+      staleAfterMs: 60_000,
+      now: () => new Date(Date.now() + 10 * 60_000),
+      concurrency: 3,
+    });
+
+    assert.equal(results.length, 6);
+    assert.ok(results.every((r) => r.outcome === "succeeded"));
+    // Results stay in stale-list order regardless of completion order.
+    assert.deepEqual(results.map((r) => r.runId), ids);
+    for (const id of ids) assert.equal((await repo.getRun("tenant-a", id))?.status, "succeeded");
+  });
+
+  it("concurrency 1 keeps the sweep sequential and still completes", async () => {
+    const repo = new InMemoryWorkflowRepository();
+    const id = await seedRun(repo, 10 * 60_000);
+    const results = await recoverStaleRuns(repo, {
+      staleAfterMs: 60_000,
+      now: () => new Date(Date.now() + 10 * 60_000),
+      concurrency: 1,
+    });
+    assert.equal(results.length, 1);
+    assert.equal(results[0].outcome, "succeeded");
+    assert.equal((await repo.getRun("tenant-a", id))?.status, "succeeded");
+  });
+});
+
+describe("recovery sweep metrics", () => {
+  it("reports total, per-outcome counts, and duration for each sweep", async () => {
+    const { summarizeRecovery } = await import("./recovery.js");
+    const summary = summarizeRecovery(
+      [
+        { runId: "1", tenantId: "t", outcome: "succeeded" },
+        { runId: "2", tenantId: "t", outcome: "succeeded" },
+        { runId: "3", tenantId: "t", outcome: "compensated" },
+        { runId: "4", tenantId: "t", outcome: "error", error: "x" },
+      ],
+      123,
+    );
+    assert.deepEqual(summary, { total: 4, byOutcome: { succeeded: 2, compensated: 1, error: 1 }, durationMs: 123 });
+
+    const repo = new InMemoryWorkflowRepository();
+    await seedRun(repo, 10 * 60_000);
+    let captured: unknown = null;
+    await recoverStaleRuns(repo, {
+      staleAfterMs: 60_000,
+      now: () => new Date(Date.now() + 10 * 60_000),
+      onMetrics: (m) => { captured = m; },
+    });
+    const metrics = captured as { total: number; byOutcome: Record<string, number>; durationMs: number };
+    assert.equal(metrics.total, 1);
+    assert.equal(metrics.byOutcome.succeeded, 1);
+    assert.ok(metrics.durationMs >= 0);
+  });
+});

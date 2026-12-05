@@ -68,17 +68,18 @@ same schema.** Do not wrap it in a `definition` object.
 | Method | Path | Purpose | Build in | Status |
 |---|---|---|---|---|
 | POST | `/api/workflows/validate` | Validate a graph (no saving, no tenant needed) | Exists | Implemented |
-| POST | `/api/workflows` | Create a workflow (draft) | Week 2 | Planned |
-| GET | `/api/workflows` | List workflows | Week 2 | Planned |
-| GET | `/api/workflows/:id` | Get one workflow with its draft graph | Week 2 | Planned |
-| PUT | `/api/workflows/:id` | Save the draft | Week 2 | Planned |
-| POST | `/api/workflows/:id/publish` | Publish an immutable version | Week 2 | Planned |
-| POST | `/api/workflows/:id/runs` | Start a run | Week 3 | Planned |
+| POST | `/api/workflows` | Create a workflow (draft) | Week 2 | Implemented |
+| GET | `/api/workflows` | List workflows | Week 2 | Implemented |
+| GET | `/api/workflows/:id` | Get one workflow with its draft graph | Week 2 | Implemented |
+| PUT | `/api/workflows/:id` | Save the draft | Week 2 | Implemented |
+| POST | `/api/workflows/:id/publish` | Publish an immutable version | Week 2 | Implemented |
+| POST | `/api/workflows/:id/runs` | Start a run | Week 3 | Implemented |
 | GET | `/api/workflows/:id/versions` | List published versions (immutable) | Week 2 | Implemented |
 | GET | `/api/workflows/:id/versions/:version` | Get one published version | Week 2 | Implemented |
-| GET | `/api/runs` | Run history | Week 3 | Planned |
-| GET | `/api/runs/:id` | Run details and timeline | Week 3 | Planned |
-| POST | `/api/runs/:id/cancel` | Request cancellation (optional) | Week 4, if time permits | Planned |
+| GET | `/api/runs` | Run history | Week 3 | Implemented |
+| GET | `/api/runs/:id` | Run details and timeline | Week 3 | Implemented |
+| GET | `/api/runs/:id/events` | Run trace events (audit timeline, paginated) | Week 3–4 | Implemented |
+| POST | `/api/runs/:id/cancel` | Request cancellation (optional) | Week 4, if time permits | Implemented |
 
 No delete endpoints in the MVP.
 

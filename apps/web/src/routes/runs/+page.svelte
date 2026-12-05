@@ -2,7 +2,8 @@
   import { goto } from "$app/navigation";
   import { cancelRun, listRuns, type RunSummary } from "$lib/api";
   import Toast from "$lib/components/Toast.svelte";
-  import { getStatusIcon, getStatusLabel } from "$lib/timeline";
+  import { isTerminalRun } from "$lib/run-status";
+  import { calculateDuration, formatTimelineDate, getStatusIcon, getStatusLabel } from "$lib/timeline";
   import { onMount } from "svelte";
 
   let runs = $state<RunSummary[]>([]);
@@ -70,32 +71,6 @@
       cancelling = false;
     }
   }
-
-  function formatDate(isoStr: string | null): string {
-    if (!isoStr) return "-";
-    try {
-      const d = new Date(isoStr);
-      return d.toLocaleDateString(undefined, {
-        month: "short",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      });
-    } catch {
-      return isoStr;
-    }
-  }
-
-  function calculateDuration(start: string | null, finish: string | null): string {
-    if (!start) return "-";
-    const startTime = new Date(start).getTime();
-    const finishTime = finish ? new Date(finish).getTime() : Date.now();
-    const diff = Math.max(0, finishTime - startTime);
-    if (diff < 1000) return `${diff}ms`;
-    if (diff < 60000) return `${(diff / 1000).toFixed(1)}s`;
-    return `${Math.floor(diff / 60000)}m ${Math.floor((diff % 60000) / 1000)}s`;
-  }
 </script>
 
 <div style="padding: 28px; max-width: 1300px; margin: 0 auto; width: 100%;">
@@ -112,7 +87,7 @@
     <div style="display: flex; align-items: center; gap: 12px;">
       <label style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-secondary); cursor: pointer;">
         <input type="checkbox" bind:checked={autoRefresh} />
-        <span>Live polling (3s)</span>
+        <span>Live polling (2s)</span>
       </label>
       <button class="btn btn-secondary btn-sm" onclick={loadRuns} disabled={loading}>
         <span>🔄</span>
@@ -128,9 +103,9 @@
   {/if}
 
   <!-- Filters Toolbar -->
-  <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px;">
-    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-      {#each ["all", "running", "succeeded", "failed", "compensating", "compensated", "cancelled"] as status}
+  <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; flex-wrap: wrap;">
+    <div style="display: flex; gap: 6px; flex-wrap: wrap;" role="group" aria-label="Filter runs by status">
+      {#each ["all", "pending", "running", "succeeded", "failed", "compensating", "compensated", "cancelled"] as status}
         <button
           class="btn btn-sm {statusFilter === status ? 'btn-primary' : 'btn-secondary'}"
           onclick={() => {
@@ -138,7 +113,7 @@
             loadRuns();
           }}
         >
-          {status}
+          {status === "all" ? "All" : getStatusLabel(status)}
         </button>
       {/each}
     </div>
@@ -207,7 +182,7 @@
                 {calculateDuration(run.startedAt, run.finishedAt)}
               </td>
               <td style="font-size: 11px; color: var(--text-muted);">
-                {formatDate(run.startedAt || run.createdAt)}
+                {formatTimelineDate(run.startedAt || run.createdAt)}
               </td>
               <td style="text-align: right;">
                 <div style="display: inline-flex; gap: 8px;">
@@ -219,7 +194,7 @@
                     View Details
                   </a>
 
-                  {#if run.status === "running" || run.status === "pending" || run.status === "compensating"}
+                  {#if !isTerminalRun(run.status)}
                     {#if !run.cancelRequested}
                       <button
                         class="btn btn-danger btn-sm"

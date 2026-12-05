@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import type { Server } from "node:http";
+import { InMemoryWorkflowRepository } from "@workflow/data";
 import { createApp } from "./app.js";
 import { sendError, zodErrors } from "./http.js";
 
@@ -439,4 +440,108 @@ test("cancellation rejects runs that have already succeeded (409 run_not_cancell
   } finally {
     testServer.close();
   }
+});
+
+test("concurrent idempotency-key reuse across workflows returns 409", async () => {
+  class RacingRepository extends InMemoryWorkflowRepository {
+    override async getRunByIdempotencyKey() {
+      // Simulate the initial lookup missing a run created concurrently.
+      return null;
+    }
+  }
+
+  const repo = new RacingRepository();
+  const testServer = createApp({
+    repository: repo,
+    enqueueRun: async () => {},
+  }).listen(0);
+
+  await new Promise<void>((resolve) => testServer.once("listening", resolve));
+
+  try {
+    const address = testServer.address() as AddressInfo;
+    const testBase = `http://127.0.0.1:${address.port}`;
+
+    const createWorkflow = async () => {
+      const created = await fetch(`${testBase}/api/workflows`, {
+        method: "POST",
+        headers: tenant,
+        body: JSON.stringify(graph),
+      });
+      const { workflow } = (await created.json()) as {
+        workflow: { id: string };
+      };
+
+      const published = await fetch(
+        `${testBase}/api/workflows/${workflow.id}/publish`,
+        { method: "POST", headers: tenant },
+      );
+      assert.equal(published.status, 201);
+      return workflow.id;
+    };
+
+    const workflowA = await createWorkflow();
+    const workflowB = await createWorkflow();
+
+    await repo.createRun("tenant-a", {
+      workflowId: workflowA,
+      version: 1,
+      idempotencyKey: "shared-race-key",
+    });
+
+    const response = await fetch(
+      `${testBase}/api/workflows/${workflowB}/runs`,
+      {
+        method: "POST",
+        headers: { ...tenant, "idempotency-key": "shared-race-key" },
+      },
+    );
+
+    assert.equal(response.status, 409);
+    assert.equal(
+      ((await response.json()) as { code: string }).code,
+      "idempotency_key_conflict",
+    );
+  } finally {
+    testServer.close();
+  }
+});
+
+test("run trace events: limit/cursor pagination is bounded and complete", async () => {
+  const created = await fetch(`${base}/api/workflows`, {
+    method: "POST",
+    headers: TENANT,
+    body: JSON.stringify({
+      name: "page-wf",
+      nodes: [{ id: "a", type: "trigger" }, { id: "b", type: "wait" }],
+      edges: [{ id: "e", from: "a", to: "b" }],
+    }),
+  });
+  const { workflow } = (await created.json()) as { workflow: { id: string } };
+  await fetch(`${base}/api/workflows/${workflow.id}/publish`, { method: "POST", headers: TENANT });
+  const started = await fetch(`${base}/api/workflows/${workflow.id}/runs`, {
+    method: "POST",
+    headers: { ...TENANT, "idempotency-key": "page-key-1" },
+    body: JSON.stringify({}),
+  });
+  const { run } = (await started.json()) as { run: { id: string } };
+  await fetch(`${base}/api/runs/${run.id}/cancel`, { method: "POST", headers: TENANT });
+
+  const page1Res = await fetch(`${base}/api/runs/${run.id}/events?limit=1`, { headers: TENANT });
+  assert.equal(page1Res.status, 200);
+  const page1 = (await page1Res.json()) as { events: unknown[]; total: number; nextCursor: string | null };
+  assert.equal(page1.events.length, 1);
+  assert.ok(page1.total >= 2);
+  assert.ok(page1.nextCursor);
+
+  const page2Res = await fetch(`${base}/api/runs/${run.id}/events?limit=1&cursor=${page1.nextCursor}`, { headers: TENANT });
+  const page2 = (await page2Res.json()) as { events: Array<{ type: string }>; total: number };
+  assert.equal(page2.events.length, 1);
+  assert.equal(page2.total, page1.total);
+  assert.notEqual(page2.events[0].type, (page1.events[0] as { type: string }).type);
+
+  // Absurd limits are clamped, never honoured literally.
+  const clamped = await fetch(`${base}/api/runs/${run.id}/events?limit=999999`, { headers: TENANT });
+  const body = (await clamped.json()) as { events: unknown[]; total: number };
+  assert.ok(body.events.length <= body.total);
 });

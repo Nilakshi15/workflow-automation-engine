@@ -5,6 +5,34 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-12-05 — Week 1–3 Team Reconciliation, Cleanup & Documentation
+
+- Consolidated all five members' Week 1–3 contributions onto `audit/week2-week3-reconciliation`, preserving the integrated foundation and bringing in remaining commits from Ruthvik's PR #11 (`feat/orchestration-recovery-audit`, Nov 28–Dec 4), PR #14 (`integrate/audit-worker-fixes`), and Moulya's `feature/backend-api` (Nov 29–Dec 2).
+- Worker & orchestration: deterministic topological tie-break for recovered compensation order (`orchestrator.ts`), terminal failure + compensation on unregistered step kinds (`unregistered_step_kind`), bounded-concurrency recovery sweep (`RECOVERY_SWEEP_CONCURRENCY`), recovery sweep metrics (`RecoverySweepMetrics`), executable Week 3 demo tests (`demo.test.ts`), and `npm run demo`.
+- API & data: concurrent cross-workflow `Idempotency-Key` race rejection (`409 idempotency_key_conflict`), bounded pagination (`limit`/`cursor`, `total`, `nextCursor`) on `GET /api/runs/:id/events`, and exact `runs` unique index test assertion.
+- Frontend cleanup: added `"pending"` filter to `/runs`, added `listWorkflowVersions` / `getWorkflowVersion` / `listRunEvents` client helpers, unified `run-status.ts` & `timeline.ts` helpers across `RunPanel.svelte`, `/runs`, and `/runs/[id]`, and added `editor.destroy()` cleanup on studio unmount.
+- Documentation: added complete manager-ready Week 1–3 documentation under `docs/` (`docs/README.md`, `project-overview/`, `member-progress/`, `weekly-reports/`, `modules/`, `API/api-contract.md`) and updated `README.md`.
+
+## 2026-12-04 — E2E integration suite ported; draft rename sync fixed
+
+- Ported `tests/e2e-integration.test.ts` into root `npm test` (`npm run test --workspaces --if-present && npm run test:e2e`).
+- `updateDraft` syncs workflow `name` in both memory and Mongo repositories.
+
+## 2026-12-02 — One-command demo rehearsal & concurrent idempotency / UI polish
+
+- Added `npm run demo` (`apps/worker/src/demo.test.ts` + `recovery.test.ts` + `orchestrator.test.ts`) and `docs/WEEK3_DEMO.md`.
+- Moulya (`feature/backend-api`): rejected concurrent cross-workflow `Idempotency-Key` collisions with `409 idempotency_key_conflict`, tightened `runs` unique index verification in `mongo.test.ts`, and added run history filter UI polish.
+
+## 2026-12-01 — Unregistered step safety, concurrent recovery, metrics & trace pagination
+
+- Unregistered step kinds fail terminally and trigger compensation instead of stranding runs in `running`.
+- Bounded-concurrency recovery sweep (`RECOVERY_SWEEP_CONCURRENCY`, default 4) and `RecoverySweepMetrics` (`recovery.sweep_metrics`).
+- `GET /api/runs/:id/events` paginated with `limit` (1–500, default 100), `cursor`, `total`, and `nextCursor`.
+
+## 2026-11-30 — Executable Week 3 demo scenarios & deterministic recovered compensation
+
+- Added `apps/worker/src/demo.test.ts` (success, retry-then-success, deliberate failure with reverse compensation) and topological tie-break in `orchestrator.ts` for tied millisecond timestamps during recovery.
+
 ## 2026-11-28 — Run heartbeat so active runs never look stale (Member 3)
 
 - A legitimately long-running run (e.g. several 30s wait steps) made

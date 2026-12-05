@@ -48,7 +48,15 @@ seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
 | 2026-11-26 | `b3c5ecb` | Refreshed PR #11 onto the new `dev` after PRs #12/#13 merged: conflicts resolved for the newer worker, her fixes kept, full suite re-verified |
 | 2026-11-26 | `82f0cff` | Graceful shutdown: SIGTERM aborts runs at step boundaries (`interrupted` outcome), leaving them resumable; Week 2 audit completed |
 | 2026-11-26 | `b66fd7a` | Left-behind audit fixes: published-version read endpoints (`GET /workflows/:id/versions[/:version]`) + PR template |
-| 2026-11-28 | _this commit_ | Run heartbeat (`touchRun`): active long-running runs never look stale to the recovery sweep |
+| 2026-11-28 | `b37d04d` | Run heartbeat (`touchRun`): active long-running runs never look stale to the recovery sweep |
+| 2026-11-28 | `6efb459` | Reviewed integrated audit changes; hardened recovered compensation ordering (topological tie-break) + tests for both integrated changes |
+| 2026-11-30 | `7b69cb0`, `843253d` | Week 3 kickoff: executable demo scenarios (success / retry / compensated failure) with real handlers + `docs/WEEK3_DEMO.md`; API contract status table synced to Implemented |
+| 2026-12-01 | `85a2580` | Unregistered step kind fails the run terminally (step failed + compensation) instead of stranding it in `running` |
+| 2026-12-01 | `3e44252` | Bounded-concurrency recovery sweep (`RECOVERY_SWEEP_CONCURRENCY`, default 4) with stable result ordering |
+| 2026-12-01 | `c51399f` | Recovery sweep metrics (`recovery.sweep_metrics`: total / byOutcome / durationMs) logged for startup + periodic sweeps |
+| 2026-12-01 | `759716f` | Trace-events pagination (`limit`/`cursor`, max 500, `total` + `nextCursor`) on `GET /api/runs/:id/events` |
+| 2026-12-02 | `34b8538` | One-command demo rehearsal (`npm run demo`) for the Week 3 checkpoint |
+| 2026-12-04 | `7b156a6` | E2E integration suite ported + wired into `npm test`; draft-save name sync fixed (memory + Mongo) with regression test |
 
 ## Backlog — Member 3 only (real work, in order)
 
@@ -67,7 +75,7 @@ seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
       failed attempt and follows the retry policy)
 - [x] Recovery: recovered `compensating` runs must resume compensation,
       not restart execution from step 1 (regression test + fix if needed)
-- [ ] Docs: keep `docs/ORCHESTRATION.md` in sync with every behaviour
+- [x] Docs: keep `docs/ORCHESTRATION.md` in sync with every behaviour
       change above (state machine, recovery, trace events)
 - [x] Worker: cap total run duration — a run whose steps keep retrying
       across many nodes can run indefinitely; add a per-run deadline

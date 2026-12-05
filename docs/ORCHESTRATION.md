@@ -171,3 +171,13 @@ While a run executes, the orchestrator heartbeats (`touchRun`) at
 every step/retry boundary, refreshing `updatedAt` without changing
 status — so the recovery sweep only ever picks up genuinely stranded
 runs, never a healthy long-running one.
+
+A step kind with no registered handler is a terminal step failure
+(audited `run.failed` with reason `unregistered_step_kind`): the
+step is marked failed, completed steps are compensated, and the run
+never strands in `running`.
+
+Recovery sweeps (`recoverStaleRuns`) use a bounded worker pool
+(`RECOVERY_SWEEP_CONCURRENCY`, default 4) so outage backlogs resume
+in parallel while preserving deterministic result order and reporting
+`RecoverySweepMetrics` (`total`, `byOutcome`, `durationMs`).

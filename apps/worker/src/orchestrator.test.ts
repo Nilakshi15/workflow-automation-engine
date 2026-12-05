@@ -676,3 +676,94 @@ test("(l) heartbeat: the orchestrator touches the run at step boundaries", async
   // 3 steps -> at least one heartbeat per step boundary.
   assert.ok(touches >= 3, `expected >= 3 heartbeats, got ${touches}`);
 });
+
+test("(m) recovered compensation order is deterministic even with tied attempt timestamps", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const chain: WorkflowDefinition = {
+    name: "Recovered order",
+    nodes: [
+      { id: "trigger", type: "trigger", config: {} },
+      { id: "s1", type: "custom_task", config: {} },
+      { id: "s2", type: "custom_task", config: {} },
+      { id: "s3", type: "custom_task", config: {} },
+      { id: "s4", type: "custom_task", config: {} },
+    ],
+    edges: [
+      { id: "e1", from: "trigger", to: "s1" },
+      { id: "e2", from: "s1", to: "s2" },
+      { id: "e3", from: "s2", to: "s3" },
+      { id: "e4", from: "s3", to: "s4" },
+    ],
+  };
+  const runId = await createRun(repo, chain, "key-recovered-order");
+  const at = new Date(); // every attempt finished in the same millisecond
+  await repo.updateRunStatus(TENANT, runId, "running");
+  // Step states recorded in scrambled order, as a store may return them.
+  for (const stepId of ["s2", "s3", "s1"]) {
+    await repo.recordStepStatus(TENANT, runId, stepId, "custom_task", "succeeded");
+    await repo.upsertStepAttempt(TENANT, runId, stepId, 1, { kind: "execute", status: "succeeded", startedAt: at, finishedAt: at });
+  }
+  await repo.recordStepStatus(TENANT, runId, "s4", "custom_task", "failed");
+  // The crashed worker had already entered compensation when it died.
+  await repo.updateRunStatus(TENANT, runId, "compensating", { error: { message: "boom" } });
+
+  const order: string[] = [];
+  const registry: HandlerRegistry = {
+    trigger: handler({}),
+    custom_task: handler({
+      execute: async () => ({ output: {} }),
+      compensate: async (c) => { order.push(c.stepId); return { output: {} }; },
+    }),
+  };
+
+  const outcome = await executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep });
+  assert.equal(outcome, "compensated");
+  assert.deepEqual(order, ["s3", "s2", "s1"]); // strict reverse execution order, ties or not
+});
+
+test("(n) cancellation requested during the final step is honoured, not overwritten by success", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const def: WorkflowDefinition = {
+    name: "Cancel at the end",
+    nodes: [
+      { id: "trigger", type: "trigger", config: {} },
+      { id: "only", type: "custom_task", config: {} },
+    ],
+    edges: [{ id: "e1", from: "trigger", to: "only" }],
+  };
+  const runId = await createRun(repo, def, "key-final-cancel");
+  const registry: HandlerRegistry = {
+    trigger: handler({}),
+    custom_task: handler({
+      execute: async () => {
+        await repo.requestRunCancellation(TENANT, runId); // user cancels mid-final-step
+        return { output: {} };
+      },
+    }),
+  };
+
+  const outcome = await executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep });
+  assert.equal(outcome, "cancelled");
+  assert.equal((await repo.getRun(TENANT, runId))?.status, "cancelled");
+});
+
+test("(o) unregistered step kind fails the run terminally instead of stranding it", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const runId = await createRun(repo, linearDef(), "key-unregistered");
+  // Registry deliberately missing custom_task (e.g. a bad deploy).
+  const registry: HandlerRegistry = { trigger: handler({}) };
+
+  const outcome = await executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep });
+
+  assert.equal(outcome, "failed"); // trigger has no compensate handler
+  const run = await repo.getRun(TENANT, runId);
+  assert.equal(run?.status, "failed"); // NOT stuck in running
+  assert.match(run?.error?.message ?? "", /No registered handler for step kind 'custom_task'/);
+  const states = new Map((await repo.listStepStates(TENANT, runId)).map((s) => [s.stepId, s.status]));
+  assert.equal(states.get("trigger"), "succeeded");
+  assert.equal(states.get("reserve"), "failed");
+  // And a later recovery pass does not resurrect or re-throw on it:
+  // the run is terminal, so executeRun reports already-terminal.
+  const again = await executeRun({ repository: repo, runId, tenantId: TENANT, registry, sleep: noSleep });
+  assert.equal(again, "already-terminal");
+});

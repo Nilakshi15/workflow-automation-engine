@@ -34,6 +34,9 @@ All services read the repository-root `.env`. Never commit `.env`.
 | `REDIS_URL` | `redis://localhost:6379` | api, worker | Redis connection |
 | `WORKER_CONCURRENCY` | `4` | worker | Jobs processed in parallel |
 | `WORKFLOW_QUEUE_NAME` | `workflow-runs` | worker, api | BullMQ queue name |
+| `RECOVERY_SWEEP_INTERVAL_MS` | `60000` | worker | Periodic stale-run recovery sweep interval |
+| `RUN_DEADLINE_MS` | `600000` | worker | Max wall-clock duration per run before compensation |
+| `RECOVERY_SWEEP_CONCURRENCY` | `4` | worker | Bounded parallel recovery workers |
 | `AUTH_MODE` | `dev` | api | `dev` = membership-checked `X-Tenant-Id`/`X-User-Id` headers (seeded `demo-tenant`/`demo-user`); `header` = trusted tenant header only |
 | `API_URL` | `http://localhost:4000` | web | Where the web server forwards `/api/*` |
 
