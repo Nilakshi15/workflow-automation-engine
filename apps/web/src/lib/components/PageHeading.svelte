@@ -4,7 +4,6 @@
 
   type Props = {
     editor?: WorkflowEditor;
-    onpublishsuccess?: (versionNumber: number) => void;
     name?: string;
     busy?: boolean;
     latestVersion?: number | null;
@@ -12,29 +11,25 @@
     onsave?: () => void;
     onpublish?: () => void;
     onrun?: () => void;
+    onpublishsuccess?: (versionNumber: number) => void;
   };
+
   let {
     editor,
+    name,
+    busy = false,
+    latestVersion = null,
+    onvalidate,
+    onsave,
+    onpublish,
+    onrun,
     onpublishsuccess,
-    name: propName,
-    busy: propBusy,
-    latestVersion: propVersion,
-    onvalidate: propValidate,
-    onsave: propSave,
-    onpublish: propPublish,
-    onrun: propRun,
   }: Props = $props();
-
-  const isEditorMode = $derived(!!editor);
-  const activeName = $derived(editor ? editor.name : propName ?? "Order fulfillment");
-  const isBusy = $derived(editor ? editor.busy : propBusy ?? false);
-  const latestVer = $derived(editor ? editor.latestVersion : propVersion ?? null);
-  const isPublished = $derived(editor ? editor.status === "published" : latestVer !== null);
 
   let nameValue = $state("");
 
   $effect(() => {
-    nameValue = activeName;
+    nameValue = editor ? editor.name : (name ?? "Order fulfillment");
   });
 
   function handleNameBlur() {
@@ -44,19 +39,25 @@
     }
   }
 
+  const effectiveBusy = $derived(editor ? editor.busy : busy);
+  const effectiveLatestVersion = $derived(editor ? editor.latestVersion : latestVersion);
+  const effectiveStatus = $derived(
+    editor ? editor.status : effectiveLatestVersion ? "published" : "draft",
+  );
+
   async function handleValidate() {
     if (editor) {
       await editor.validate();
-    } else if (propValidate) {
-      propValidate();
+    } else if (onvalidate) {
+      onvalidate();
     }
   }
 
   async function handleSave() {
     if (editor) {
       await editor.saveDraft();
-    } else if (propSave) {
-      propSave();
+    } else if (onsave) {
+      onsave();
     }
   }
 
@@ -66,8 +67,8 @@
       if (res && onpublishsuccess) {
         onpublishsuccess(res.versionNumber);
       }
-    } else if (propPublish) {
-      propPublish();
+    } else if (onpublish) {
+      onpublish();
     }
   }
 
@@ -77,36 +78,33 @@
       if (runId) {
         goto(`/runs/${runId}`);
       }
-    } else if (propRun) {
-      propRun();
+    } else if (onrun) {
+      onrun();
     }
   }
 </script>
 
-<section class="page-header">
+<section class="page-header page-heading">
   <div class="header-titles">
-    <div class="header-breadcrumb">
+    <div class="header-breadcrumb breadcrumb">
       <a href="/workflows" style="color: inherit; text-decoration: none;">Workflows</a>
       <span>/</span>
-      <span>{activeName || "Untitled"}</span>
+      <span>{nameValue || "Untitled"}</span>
     </div>
 
     <div class="header-title-row">
-      {#if isEditorMode}
-        <input
-          class="header-title-input"
-          bind:value={nameValue}
-          onblur={handleNameBlur}
-          placeholder="Enter workflow name..."
-        />
-      {:else}
-        <h1 class="header-title">{activeName}</h1>
-      {/if}
+      <input
+        class="header-title-input"
+        bind:value={nameValue}
+        onblur={handleNameBlur}
+        placeholder="Enter workflow name..."
+        aria-label="Workflow Name"
+      />
 
-      {#if isPublished && latestVer}
-        <span class="badge badge-published">Published v{latestVer}</span>
+      {#if effectiveLatestVersion !== null && effectiveLatestVersion > 0}
+        <span class="badge badge-published draft-badge">Published v{effectiveLatestVersion}</span>
       {:else}
-        <span class="badge badge-draft">Draft</span>
+        <span class="badge badge-draft draft-badge">Draft</span>
       {/if}
 
       {#if editor}
@@ -128,23 +126,23 @@
     </div>
   </div>
 
-  <div class="header-actions">
+  <div class="header-actions heading-actions">
     <!-- Validate button -->
     <button
-      class="btn btn-secondary btn-sm"
+      class="btn btn-secondary btn-sm secondary-button"
       onclick={handleValidate}
-      disabled={isBusy}
+      disabled={effectiveBusy}
       title="Check workflow graph integrity (DAG, missing refs, cycles)"
     >
       <span>✓</span>
-      <span>{isBusy ? "Checking..." : "Validate"}</span>
+      <span>{effectiveBusy ? "Checking..." : "Validate"}</span>
     </button>
 
     <!-- Save Draft button -->
     <button
-      class="btn btn-secondary btn-sm"
+      class="btn btn-secondary btn-sm secondary-button"
       onclick={handleSave}
-      disabled={isBusy || (editor ? editor.saveStatus === "saved" : false)}
+      disabled={effectiveBusy || (editor ? editor.saveStatus === "saved" : false)}
       title="Save draft to backend"
     >
       <span>💾</span>
@@ -153,9 +151,9 @@
 
     <!-- Publish button -->
     <button
-      class="btn btn-secondary btn-sm"
+      class="btn btn-secondary btn-sm secondary-button"
       onclick={handlePublish}
-      disabled={isBusy || (editor ? editor.nodes.length === 0 : false)}
+      disabled={effectiveBusy || (editor ? editor.nodes.length === 0 : false)}
       title="Publish immutable version"
     >
       <span>🚀</span>
@@ -164,10 +162,12 @@
 
     <!-- Run button -->
     <button
-      class="btn btn-primary btn-sm"
+      class="btn btn-primary btn-sm primary-button"
       onclick={handleRun}
-      disabled={isBusy || !latestVer}
-      title={!latestVer ? "Publish before executing" : "Execute latest published version"}
+      disabled={effectiveBusy || (!effectiveLatestVersion && effectiveStatus !== "published")}
+      title={!effectiveLatestVersion && effectiveStatus !== "published"
+        ? "Publish before executing"
+        : "Execute latest published version"}
     >
       <span>▶</span>
       <span>Run workflow</span>

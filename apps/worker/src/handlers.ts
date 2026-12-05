@@ -34,6 +34,12 @@ export type HandlerRegistry = Partial<Record<StepKind, StepHandler>>;
 /** Longest a `wait` step may sleep, so a bad config cannot stall the worker. */
 export const MAX_WAIT_MS = 30_000;
 
+/** Default per-attempt timeout for an `http_request` step (simulated). */
+export const DEFAULT_HTTP_TIMEOUT_MS = 5_000;
+
+/** Longest simulated upstream latency an `http_request` step may declare. */
+export const MAX_MOCK_DELAY_MS = 60_000;
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -88,12 +94,35 @@ export const handlers: HandlerRegistry = {
       const method = typeof config.method === "string" ? config.method.toUpperCase() : "GET";
       const url = typeof config.url === "string" ? config.url : "";
       const mockStatus = typeof config.mockStatus === "number" ? config.mockStatus : 200;
+
+      // Simulated upstream latency + per-attempt timeout. A slow upstream
+      // must fail the ATTEMPT (so the orchestrator's retry/backoff policy
+      // applies) instead of stalling the worker: when the declared
+      // latency exceeds the timeout, we only wait for the timeout budget,
+      // then throw. `config.timeoutMs` overrides the default; a latency
+      // within budget is waited out and the call succeeds normally.
+      const rawDelay = config.mockDelayMs ?? 0;
+      if (typeof rawDelay !== "number" || !Number.isFinite(rawDelay) || rawDelay < 0) {
+        throw new Error("http_request step requires config.mockDelayMs to be a finite number >= 0.");
+      }
+      const rawTimeout = config.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
+      if (typeof rawTimeout !== "number" || !Number.isFinite(rawTimeout) || rawTimeout <= 0) {
+        throw new Error("http_request step requires config.timeoutMs to be a finite number > 0.");
+      }
+      const mockDelayMs = Math.min(rawDelay, MAX_MOCK_DELAY_MS);
+      const timeoutMs = rawTimeout;
+      if (mockDelayMs > timeoutMs) {
+        await delay(timeoutMs); // race the clock, not the full latency
+        throw new Error(`HTTP request timed out after ${timeoutMs}ms (simulated).`);
+      }
+      if (mockDelayMs > 0) await delay(mockDelayMs);
+
       if (shouldFail(config) || mockStatus >= 400) {
         throw new Error(
           failureMessage(config, `HTTP request failed with status ${mockStatus} (simulated).`),
         );
       }
-      return { output: { simulated: true, method, url, status: mockStatus } };
+      return { output: { simulated: true, method, url, status: mockStatus, waitedMs: mockDelayMs } };
     },
     compensate: async (context) => {
       if (shouldFailCompensation(context.config)) {

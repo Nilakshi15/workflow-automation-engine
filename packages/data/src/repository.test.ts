@@ -183,3 +183,58 @@ test("organizations, memberships, and demo tenant seeding", async () => {
   assert.equal(await repo.getMembership(DEMO_TENANT_ID, "stranger"), null);
   assert.equal(await repo.getMembership("other-tenant", DEMO_USER_ID), null);
 });
+
+test("touchRun refreshes updatedAt (heartbeat) and is tenant-scoped", async () => {
+  const repo = new InMemoryWorkflowRepository();
+  const { workflow } = await workflowWithVersion(repo, TENANT_A);
+  const { run } = await repo.createRun(TENANT_A, { workflowId: workflow.id, version: 1, idempotencyKey: "hb-1" });
+
+  const before = (await repo.getRun(TENANT_A, run.id))!.updatedAt.getTime();
+  await new Promise((r) => setTimeout(r, 10));
+  // Another tenant's heartbeat must not touch this run.
+  await repo.touchRun(TENANT_B, run.id);
+  const afterWrongTenant = (await repo.getRun(TENANT_A, run.id))!.updatedAt.getTime();
+  assert.equal(afterWrongTenant, before);
+
+  await repo.touchRun(TENANT_A, run.id);
+  const after = (await repo.getRun(TENANT_A, run.id))!.updatedAt.getTime();
+  assert.ok(after > before, `heartbeat should refresh updatedAt (${after} > ${before})`);
+  // Status is untouched by a heartbeat.
+  assert.equal((await repo.getRun(TENANT_A, run.id))?.status, "pending");
+});
+
+test("updateDraft updates workflow name, empty drafts parse under workflowDocSchema, and failed runs record finishedAt", async () => {
+  const { workflowDocSchema } = await import("./schemas.js");
+  const repo = new InMemoryWorkflowRepository();
+  const emptyWf = await repo.createWorkflow(TENANT_A, "Initial Name", {
+    name: "Initial Name",
+    nodes: [],
+    edges: [],
+  });
+  assert.doesNotThrow(() => workflowDocSchema.parse(emptyWf));
+
+  const renamed = await repo.updateDraft(TENANT_A, emptyWf.id, {
+    name: "Renamed Draft",
+    nodes: [{ id: "t1", type: "trigger", config: {} }],
+    edges: [],
+  });
+  assert.equal(renamed?.name, "Renamed Draft");
+
+  await repo.publishVersion(TENANT_A, emptyWf.id, "user-1");
+  const { run } = await repo.createRun(TENANT_A, {
+    workflowId: emptyWf.id,
+    version: 1,
+    idempotencyKey: "k-fail-ts",
+  });
+  const running1 = await repo.updateRunStatus(TENANT_A, run.id, "running");
+  const startedAt = running1?.startedAt;
+  assert.ok(startedAt);
+  await new Promise((r) => setTimeout(r, 10));
+  const running2 = await repo.updateRunStatus(TENANT_A, run.id, "running");
+  assert.equal(running2?.startedAt?.getTime(), startedAt.getTime());
+
+  const failed = await repo.updateRunStatus(TENANT_A, run.id, "failed", {
+    error: { message: "boom" },
+  });
+  assert.ok(failed?.finishedAt);
+});

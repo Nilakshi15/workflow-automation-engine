@@ -114,6 +114,7 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
     assertValidDraft(draft);
     const doc = this.workflows.get(this.key(tenantId, workflowId));
     if (!doc) return null;
+    doc.name = draft.name;
     doc.draft = clone(draft);
     doc.updatedAt = new Date();
     return clone(doc);
@@ -197,6 +198,7 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
   async listRuns(tenantId: string, filter?: { status?: RunStatus }): Promise<RunDoc[]> {
     return [...this.runs.values()]
       .filter((r) => r.tenantId === tenantId && (!filter?.status || r.status === filter.status))
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
       .map(clone);
   }
 
@@ -212,7 +214,7 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
     if (patch && "error" in patch) run.error = patch.error ?? null;
     run.updatedAt = new Date();
     if (status === "running" && !run.startedAt) run.startedAt = run.updatedAt;
-    if (["succeeded", "compensated", "cancelled"].includes(status)) run.finishedAt = run.updatedAt;
+    if (["succeeded", "failed", "compensated", "cancelled"].includes(status)) run.finishedAt = run.updatedAt;
     return clone(run);
   }
 
@@ -300,11 +302,20 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
     return [...this.stepStates.values()].filter((s) => s.runId === runId).map(clone);
   }
 
+  async ping(): Promise<boolean> {
+    return true; // in-memory store is always reachable
+  }
+
   async listStaleRuns(before: Date): Promise<RunDoc[]> {
     const live = new Set(["pending", "running", "compensating"]);
     return [...this.runs.values()]
       .filter((r) => live.has(r.status) && r.updatedAt < before)
       .map(clone);
+  }
+
+  async touchRun(tenantId: string, runId: string): Promise<void> {
+    const run = this.runs.get(this.key(tenantId, runId));
+    if (run) run.updatedAt = new Date();
   }
 
   async recordAuditEvent(

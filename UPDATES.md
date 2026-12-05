@@ -5,7 +5,235 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
-## 2026-11-15 — Restart recovery + audit trail wired end-to-end (Members 3 & 4)
+## 2026-12-05 — Week 1–3 Team Reconciliation, Cleanup & Documentation
+
+- Consolidated all five members' Week 1–3 contributions onto `audit/week2-week3-reconciliation`, preserving the integrated foundation and bringing in remaining commits from Ruthvik's PR #11 (`feat/orchestration-recovery-audit`, Nov 28–Dec 4), PR #14 (`integrate/audit-worker-fixes`), and Moulya's `feature/backend-api` (Nov 29–Dec 2).
+- Worker & orchestration: deterministic topological tie-break for recovered compensation order (`orchestrator.ts`), terminal failure + compensation on unregistered step kinds (`unregistered_step_kind`), bounded-concurrency recovery sweep (`RECOVERY_SWEEP_CONCURRENCY`), recovery sweep metrics (`RecoverySweepMetrics`), executable Week 3 demo tests (`demo.test.ts`), and `npm run demo`.
+- API & data: concurrent cross-workflow `Idempotency-Key` race rejection (`409 idempotency_key_conflict`), bounded pagination (`limit`/`cursor`, `total`, `nextCursor`) on `GET /api/runs/:id/events`, and exact `runs` unique index test assertion.
+- Frontend cleanup: added `"pending"` filter to `/runs`, added `listWorkflowVersions` / `getWorkflowVersion` / `listRunEvents` client helpers, unified `run-status.ts` & `timeline.ts` helpers across `RunPanel.svelte`, `/runs`, and `/runs/[id]`, and added `editor.destroy()` cleanup on studio unmount.
+- Documentation: added complete manager-ready Week 1–3 documentation under `docs/` (`docs/README.md`, `project-overview/`, `member-progress/`, `weekly-reports/`, `modules/`, `API/api-contract.md`) and updated `README.md`.
+
+## 2026-12-04 — E2E integration suite ported; draft rename sync fixed
+
+- Ported `tests/e2e-integration.test.ts` into root `npm test` (`npm run test --workspaces --if-present && npm run test:e2e`).
+- `updateDraft` syncs workflow `name` in both memory and Mongo repositories.
+
+## 2026-12-02 — One-command demo rehearsal & concurrent idempotency / UI polish
+
+- Added `npm run demo` (`apps/worker/src/demo.test.ts` + `recovery.test.ts` + `orchestrator.test.ts`) and `docs/WEEK3_DEMO.md`.
+- Moulya (`feature/backend-api`): rejected concurrent cross-workflow `Idempotency-Key` collisions with `409 idempotency_key_conflict`, tightened `runs` unique index verification in `mongo.test.ts`, and added run history filter UI polish.
+
+## 2026-12-01 — Unregistered step safety, concurrent recovery, metrics & trace pagination
+
+- Unregistered step kinds fail terminally and trigger compensation instead of stranding runs in `running`.
+- Bounded-concurrency recovery sweep (`RECOVERY_SWEEP_CONCURRENCY`, default 4) and `RecoverySweepMetrics` (`recovery.sweep_metrics`).
+- `GET /api/runs/:id/events` paginated with `limit` (1–500, default 100), `cursor`, `total`, and `nextCursor`.
+
+## 2026-11-30 — Executable Week 3 demo scenarios & deterministic recovered compensation
+
+- Added `apps/worker/src/demo.test.ts` (success, retry-then-success, deliberate failure with reverse compensation) and topological tie-break in `orchestrator.ts` for tied millisecond timestamps during recovery.
+
+## 2026-11-28 — Run heartbeat so active runs never look stale (Member 3)
+
+- A legitimately long-running run (e.g. several 30s wait steps) made
+  no `updatedAt` writes while executing, so after the 60s staleness
+  window the recovery sweep could mistake it for stranded and resume
+  it from another worker. Added `touchRun` to the repository
+  (memory + Mongo, tenant-scoped, status untouched) and the
+  orchestrator now heartbeats at every step and retry boundary
+  (best-effort: a failed heartbeat never fails the run).
+- Tests: repository heartbeat refresh + tenant-scoping (data 22),
+  orchestrator heartbeat count during a real run (worker 50).
+
+## 2026-11-26 — Left-behind audit: versions read endpoints + PR template
+
+- Deep plan audit found the API surface listed `versions` routes but
+  only publish existed. Added `GET /api/workflows/:id/versions` and
+  `GET /api/workflows/:id/versions/:version` (tenant-scoped 404s,
+  immutable snapshots) with a test covering list/get, draft-edit
+  immutability, missing version, and cross-tenant access. API 16 tests.
+- Added `.github/pull_request_template.md` (definition-of-done
+  checklist from the team plan: build/test/check, tenant check,
+  UPDATES entry).
+- Also flagged (owner/Member 5 decisions, not code): `main` has no
+  weekly-checkpoint release yet and branch protection is owner-only.
+
+## 2026-11-26 — Graceful shutdown for in-flight runs (Member 3)
+
+- `executeRun` accepts an `AbortSignal` (worker wires it to
+  SIGINT/SIGTERM). At step/retry boundaries an aborted signal stops
+  execution with the new `interrupted` outcome: the run stays
+  `running` — never cancelled or failed — audits
+  `run.execution_interrupted`, and recovery resumes it exactly where
+  it stopped. Shutdown in `main.ts` is now idempotent and aborts
+  in-flight runs before draining.
+- Test `(k)`: abort after step 1 leaves later steps untouched and the
+  run resumable; a fresh execution completes it without re-executing
+  step 1. Worker suite 49.
+- Week 2 audit: all roadmap review criteria verified on `dev`
+  (publish valid workflows, invalid graphs rejected 422, cross-tenant
+  reads rejected, immutable versions, tenant-scoped queries/auth,
+  queue dispatch + handlers, canvas validation). No Week 2 gaps left;
+  remaining items are the open PRs #11/#9 awaiting merge.
+
+## 2026-11-26 — PR #11 refreshed onto new dev (PRs #12/#13 merged)
+
+- PR #12 (Week 1 integration) and PR #13 (API draft-update tests)
+  merged into `dev`; PRs #8/#10 closed as superseded. This branch is
+  merged up to the new `dev`: conflicts resolved in favour of the
+  newer worker (periodic recovery, structured logging,
+  duplicate-delivery guard, deadline, interrupted attempts) while
+  keeping dev's fixes (Mongo upsert conflict, cancellation audit
+  payload) and all frontend/API-test gains.
+- Post-merge verification: build clean; tests data 21, shared 9,
+  api 15, web 7, worker 48; svelte-check 0 errors.
+
+## 2026-11-25 — Interrupted attempts closed on resume (Member 3)
+
+- Attempts left in `running` by a worker that died mid-step (or
+  mid-compensation) previously stayed `running` forever, so the
+  timeline lied after recovery. On resume they are now closed as
+  failed with "Attempt interrupted: worker stopped before it
+  finished.", logged, and audited as `step.attempt_interrupted`;
+  the step is then re-attempted under the retry policy (or the
+  compensation re-run as the next attempt number).
+- Test `(j)`: crashed mid-attempt state resumes to success with
+  attempt 1 honestly closed, attempt 2 succeeded, and the trace
+  event persisted. Worker suite 48.
+
+## 2026-11-25 — Condition-branch resume regression (Member 3)
+
+- A recovered run whose condition step already succeeded must follow
+  the branch chosen before the crash. New test `(i)`: persisted
+  condition output says `false`, the (now flipped) condition handler
+  would say `true` if called — the resumed run calls it zero times,
+  skips the true branch transitively, executes only the false branch,
+  and persists no second condition attempt. Worker suite 47.
+
+## 2026-11-24 — Per-run execution deadline (Member 3)
+
+- A run could previously execute indefinitely (many steps x retries x
+  backoff). `executeRun` now enforces `maxRunDurationMs` (worker config
+  `RUN_DEADLINE_MS`, default 10 min), anchored at the persisted
+  `startedAt` so resumed runs keep their original budget; queue wait
+  does not count. Checked at the safe boundaries (before each step and
+  each retry); compensation itself is allowed to finish.
+- On expiry the run records `Run exceeded maximum duration...`, audits
+  `run.deadline_exceeded`, compensates completed steps, and ends
+  `compensated` (or `failed` with the deadline error when there is
+  nothing to undo). Wired through job execution and both recovery paths.
+- Tests (h/h2/h3): expiry with nothing to undo, expiry after a
+  compensable step, and an in-budget run completing normally. Worker 46.
+
+## 2026-11-23 — Adopted PR #12 fixes into PR #11 (integration alignment)
+
+- PR #12 (Week 1 integration) carries two fixes that PR #11 did not:
+  the Mongo step-attempt upsert conflict (`kind` was written by both
+  `$set` and `$setOnInsert`, which MongoDB rejects on insert) and a
+  richer cancellation audit payload. Both are adopted here so neither
+  is lost regardless of merge order; the audit payload keeps the
+  existing `status` field and adds `previousStatus`/`newStatus`.
+- Sequencing: PR #12 also contains an earlier snapshot of the worker
+  recovery code. If PR #12 merges first, this branch will be refreshed
+  on top of it (this branch's worker is the newer superset: periodic
+  recovery, structured logging, duplicate-delivery guard).
+
+## 2026-11-23 — Compensating-run recovery regression (Member 3)
+
+- A worker can crash mid-compensation, leaving a run in `compensating`
+  with some steps already undone. Two regression tests now prove the
+  recovery behaviour: resuming such a run (directly, and via the stale
+  recovery sweep) continues compensation for the remaining steps only —
+  no step is re-executed, no step is compensated twice, and the run
+  ends `compensated` with exactly one execute attempt per step.
+- No production fix was needed; the behaviour is now locked by tests.
+  Worker suite 43. This completes the original Member 3 backlog; the
+  queue is reseeded with run-deadline, condition-resume, and
+  graceful-shutdown items.
+
+## 2026-11-22 — HTTP-mock timeout + retry integration (Member 3)
+
+- The `http_request` handler previously had no latency/timeout model.
+  It now honours `config.mockDelayMs` (simulated upstream latency,
+  capped at 60s) and `config.timeoutMs` (default 5s): latency beyond
+  the budget waits only for the budget, then throws a timeout error —
+  a slow upstream fails the attempt instead of stalling the worker.
+  Invalid latency/timeout config is rejected.
+- Tests: timeout fires at ~50ms against a 5s simulated latency, latency
+  within budget succeeds, invalid config rejected, and an orchestrator
+  test proves 3 timed-out attempts follow the retry policy and fail
+  the run fast (~75ms, never 15s). Worker suite 41.
+
+## 2026-11-21 — Compensation-order + backoff-cap proofs (Member 3)
+
+- `(c3)` five-step chain, final step fails: compensation runs in strict
+  reverse execution order `s4,s3,s2,s1` (proven both by handler call
+  order and by persisted compensate attempts, using the injected clock
+  for distinct timestamps); failed step stays `failed`.
+- `(b2)` six attempts with a 2.5s cap: recorded retry sleeps are exactly
+  `1000, 2000, 2500, 2500, 2500` — the cap holds inside the real
+  orchestrator loop, not just in the backoff formula. Worker suite 37.
+
+## 2026-11-20 — Duplicate-delivery guard (Member 3)
+
+- Stress test (same job delivered 3x concurrently) exposed a real race:
+  concurrent `executeRun` calls read the same initial step states and
+  could execute steps twice. Fixed with a per-run in-flight execution
+  guard in the orchestrator — a duplicate delivery waits for the active
+  execution, then re-reads the run (terminal or safely resumable).
+- Test asserts each step executes exactly once and exactly 3 execute
+  attempts are persisted. Worker suite 35.
+
+## 2026-11-20 — Structured JSON worker logging (Member 3)
+
+- New `apps/worker/src/logger.ts`: one JSON object per line with `ts`,
+  `level`, `event`, and merged context; child loggers carry
+  runId/tenantId/stepId; errors serialize to `{name, message}`; minimum
+  level configurable; sink injectable for tests.
+- Orchestrator emits `run.execution_started/resumed`, `step.succeeded`,
+  `step.attempt_failed` (warn), `run.succeeded/compensated/cancelled`,
+  and `run.failed` with reason; recovery and the BullMQ entrypoint log
+  through the same logger (no free-text worker logs remain).
+- Tests: 4 logger unit tests + 1 end-to-end execution-logging test
+  (worker suite 34).
+
+## 2026-11-19 — Periodic recovery sweep (Member 3)
+
+- Recovery previously ran only at worker startup. `startPeriodicRecovery`
+  now re-sweeps on `RECOVERY_SWEEP_INTERVAL_MS` (default 60s) so runs
+  stranded while the worker stays up (lost job, Redis flush) are also
+  resumed. Sweeps never overlap and never throw. Covered by a new
+  worker test (worker suite 29 tests).
+
+## 2026-11-19 — Tenant-isolation review suite
+
+- `packages/data/src/isolation.test.ts`: 7 tests proving every
+  tenant-scoped repository method treats another tenant's resources as
+  non-existent — get/list workflows, versions, blocked cross-tenant
+  publish, runs (get/list/status/cancel untouched), rejected
+  cross-tenant run creation, per-tenant idempotency scoping, and
+  step-state/attempt/audit + membership scoping. Wired into the data
+  test script (data suite now 20 tests).
+
+## 2026-11-19 — Real readiness probe (daily commit)
+
+- `WorkflowRepository.ping()` added (Mongo: `db.command({ ping: 1 })`,
+  never throws; in-memory: always true).
+- `GET /health/ready` now returns `200 {status:"ready", checks:{store:"ok"}}`
+  only when the store answers, else `503 not_ready` — previously it
+  always claimed ready. Liveness stays unconditional.
+- Test: readiness returns 503 with an unreachable store.
+
+## 2026-11-15 — Run trace events endpoint (Member 3: trace events)
+
+- `GET /api/runs/:id/events` returns the run's audit trace in order
+  (`run.started`, `run.cancel_requested`, worker execution/outcome and
+  recovery events) with actor and payload. Tenant-scoped: another
+  tenant's run returns 404, so neither the run nor its events leak.
+- Covered by an API test: publish -> start -> cancel -> events contain
+  `run.started` + `run.cancel_requested`; cross-tenant request is 404.
+
+## 2026-11-15 — Restart recovery + audit trail wired end-to-end (Member 3)
 
 Branch: `feat/orchestration-recovery-audit`
 

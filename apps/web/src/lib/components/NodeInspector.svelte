@@ -15,25 +15,95 @@
   );
   const isSourceCondition = $derived(sourceNode?.data.kind === "condition");
 
+  // Local state for editing fields with instant validation
+  let currentNodeId = $state<string | null>(null);
   let labelInput = $state("");
   let idInput = $state("");
+  let fieldErrors = $state<Record<string, string>>({});
 
+  // Synchronize local form inputs whenever the selected node changes
   $effect(() => {
     if (selectedNode) {
-      labelInput = selectedNode.data.label;
-      idInput = selectedNode.id;
+      if (currentNodeId !== selectedNode.id) {
+        currentNodeId = selectedNode.id;
+        labelInput = selectedNode.data.label ?? "";
+        idInput = selectedNode.id;
+        fieldErrors = {};
+      }
+    } else {
+      currentNodeId = null;
+      labelInput = "";
+      idInput = "";
+      fieldErrors = {};
     }
   });
 
+  function validateLabel(val: string): boolean {
+    const trimmed = val.trim();
+    if (!trimmed) {
+      fieldErrors = { ...fieldErrors, label: "Step label is required." };
+      return false;
+    }
+    if (trimmed.length > 200) {
+      fieldErrors = { ...fieldErrors, label: "Step label cannot exceed 200 characters." };
+      return false;
+    }
+    const { label: _, ...rest } = fieldErrors;
+    fieldErrors = rest;
+    return true;
+  }
+
+  function handleLabelInput(e: Event) {
+    const val = (e.target as HTMLInputElement).value;
+    labelInput = val;
+    if (validateLabel(val) && selectedNode) {
+      editor.updateNodeLabel(selectedNode.id, val.trim());
+    }
+  }
+
   function handleLabelBlur() {
-    if (selectedNode && labelInput.trim() && labelInput !== selectedNode.data.label) {
+    if (selectedNode && validateLabel(labelInput)) {
       editor.updateNodeLabel(selectedNode.id, labelInput.trim());
     }
   }
 
+  function validateId(val: string): boolean {
+    const trimmed = val.trim();
+    if (!trimmed) {
+      fieldErrors = { ...fieldErrors, id: "Step ID is required." };
+      return false;
+    }
+    if (!/^[a-zA-Z0-9_-]+$/.test(trimmed)) {
+      fieldErrors = { ...fieldErrors, id: "Step ID can only contain letters, numbers, dashes, and underscores." };
+      return false;
+    }
+    if (selectedNode && editor.nodes.some((n) => n.id === trimmed && n.id !== selectedNode.id)) {
+      fieldErrors = { ...fieldErrors, id: `Step ID '${trimmed}' is already in use by another step.` };
+      return false;
+    }
+    const { id: _, ...rest } = fieldErrors;
+    fieldErrors = rest;
+    return true;
+  }
+
+  function handleIdInput(e: Event) {
+    const val = (e.target as HTMLInputElement).value;
+    idInput = val;
+    validateId(val);
+  }
+
   function handleIdBlur() {
-    if (selectedNode && idInput.trim() && idInput !== selectedNode.id) {
-      editor.updateNodeId(selectedNode.id, idInput.trim());
+    if (selectedNode && validateId(idInput)) {
+      const cleanId = idInput.trim();
+      if (cleanId !== selectedNode.id) {
+        editor.updateNodeId(selectedNode.id, cleanId);
+        currentNodeId = cleanId;
+      }
+    } else if (selectedNode) {
+      // Reset invalid input back to current node ID on blur
+      idInput = selectedNode.id;
+      const { id: _, ...rest } = fieldErrors;
+      fieldErrors = rest;
     }
   }
 
@@ -52,14 +122,56 @@
       );
     }
   }
+
+  function validateHttpUrl(url: string) {
+    if (!url.trim()) {
+      fieldErrors = { ...fieldErrors, httpUrl: "Target URL is required for HTTP request step." };
+    } else {
+      const { httpUrl: _, ...rest } = fieldErrors;
+      fieldErrors = rest;
+    }
+  }
+
+  function validateHttpStatus(code: number) {
+    if (!Number.isInteger(code) || code < 100 || code > 599) {
+      fieldErrors = { ...fieldErrors, httpStatus: "Status code must be an integer between 100 and 599." };
+    } else {
+      const { httpStatus: _, ...rest } = fieldErrors;
+      fieldErrors = rest;
+    }
+  }
+
+  function validateWaitDuration(ms: number) {
+    if (!Number.isFinite(ms) || ms < 0) {
+      fieldErrors = { ...fieldErrors, waitDuration: "Duration must be a positive number." };
+    } else if (ms > 30000) {
+      fieldErrors = { ...fieldErrors, waitDuration: "Duration cannot exceed 30,000 ms (safety cap)." };
+    } else {
+      const { waitDuration: _, ...rest } = fieldErrors;
+      fieldErrors = rest;
+    }
+  }
+
+  function validateTaskName(name: string) {
+    if (!name.trim()) {
+      fieldErrors = { ...fieldErrors, taskName: "Task name is required for custom task step." };
+    } else {
+      const { taskName: _, ...rest } = fieldErrors;
+      fieldErrors = rest;
+    }
+  }
 </script>
 
 {#if selectedNode || selectedEdge}
-  <aside class="inspector-panel">
+  <aside class="inspector-panel" role="region" aria-label="Step and connection configuration">
     {#if selectedNode}
       <div class="inspector-header">
-        <h3 class="inspector-title">Step Inspector</h3>
+        <div>
+          <h3 class="inspector-title">Step Configuration</h3>
+          <span style="font-size: 10px; color: var(--text-muted); font-family: monospace;">{selectedNode.id}</span>
+        </div>
         <button
+          type="button"
           class="btn-icon"
           onclick={() => editor.selectNode(null)}
           aria-label="Close inspector"
@@ -68,33 +180,48 @@
         </button>
       </div>
 
+      <!-- Step Label Field -->
       <div class="form-group">
         <label class="form-label" for="node-label">Step Label</label>
         <input
           id="node-label"
-          class="form-input"
-          bind:value={labelInput}
+          class="form-input {fieldErrors.label ? 'has-error' : ''}"
+          value={labelInput}
+          oninput={handleLabelInput}
           onblur={handleLabelBlur}
-          placeholder="Step display name"
+          placeholder="Display name for this step"
         />
+        {#if fieldErrors.label}
+          <div class="form-error-msg">⚠️ {fieldErrors.label}</div>
+        {/if}
       </div>
 
+      <!-- Step ID Field -->
       <div class="form-group">
         <label class="form-label" for="node-id">Step ID (Graph Identifier)</label>
         <input
           id="node-id"
-          class="form-input"
-          bind:value={idInput}
+          class="form-input {fieldErrors.id ? 'has-error' : ''}"
+          value={idInput}
+          oninput={handleIdInput}
           onblur={handleIdBlur}
-          placeholder="step_id"
+          placeholder="step_unique_id"
         />
-        <span class="form-hint">Used in execution order and edge routing</span>
+        {#if fieldErrors.id}
+          <div class="form-error-msg">⚠️ {fieldErrors.id}</div>
+        {:else}
+          <span class="form-hint">Unique key used in topological execution order and edges</span>
+        {/if}
       </div>
 
+      <!-- Step Kind Badge -->
       <div class="form-group">
         <span class="form-label">Step Kind</span>
-        <div style="margin-top: 4px;">
-          <span class="badge badge-draft">{selectedNode.data.kind}</span>
+        <div style="margin-top: 4px; display: flex; align-items: center; gap: 8px;">
+          <span class="badge badge-draft" style="font-size: 11px; text-transform: uppercase;">{selectedNode.data.kind}</span>
+          <span style="font-size: 11px; color: var(--text-muted);">
+            {#if selectedNode.data.kind === "trigger"}Entry point{:else}Worker action{/if}
+          </span>
         </div>
       </div>
 
@@ -121,11 +248,18 @@
           <label class="form-label" for="http-url">Target URL</label>
           <input
             id="http-url"
-            class="form-input"
+            class="form-input {fieldErrors.httpUrl ? 'has-error' : ''}"
             value={config.url ?? ""}
-            oninput={(e) => handleConfigChange("url", (e.target as HTMLInputElement).value)}
+            oninput={(e) => {
+              const val = (e.target as HTMLInputElement).value;
+              validateHttpUrl(val);
+              handleConfigChange("url", val);
+            }}
             placeholder="https://api.example.com/v1/..."
           />
+          {#if fieldErrors.httpUrl}
+            <div class="form-error-msg">⚠️ {fieldErrors.httpUrl}</div>
+          {/if}
         </div>
 
         <div class="form-group">
@@ -133,14 +267,26 @@
           <input
             id="http-mock-status"
             type="number"
-            class="form-input"
+            min="100"
+            max="599"
+            class="form-input {fieldErrors.httpStatus ? 'has-error' : ''}"
             value={config.mockStatus ?? 200}
-            oninput={(e) => handleConfigChange("mockStatus", Number((e.target as HTMLInputElement).value))}
+            oninput={(e) => {
+              const code = Number((e.target as HTMLInputElement).value);
+              validateHttpStatus(code);
+              handleConfigChange("mockStatus", code);
+            }}
           />
+          {#if fieldErrors.httpStatus}
+            <div class="form-error-msg">⚠️ {fieldErrors.httpStatus}</div>
+          {:else}
+            <span class="form-hint">Status &gt;= 400 triggers step failure and retry</span>
+          {/if}
         </div>
 
-        <div class="form-group">
-          <label class="checkbox-row">
+        <div class="form-group" style="padding: 10px; background: var(--bg-subtle); border-radius: 6px; border: 1px solid var(--border-color);">
+          <span style="font-size: 11px; font-weight: 700; color: var(--accent-primary);">Simulation Controls</span>
+          <label class="checkbox-row" style="margin-top: 8px;">
             <input
               type="checkbox"
               checked={config.shouldFail === true}
@@ -148,23 +294,21 @@
             />
             <span>Simulate Request Failure</span>
           </label>
-        </div>
 
-        {#if config.shouldFail}
-          <div class="form-group">
-            <label class="form-label" for="http-fail-msg">Error Message</label>
-            <input
-              id="http-fail-msg"
-              class="form-input"
-              value={config.failureMessage ?? ""}
-              oninput={(e) => handleConfigChange("failureMessage", (e.target as HTMLInputElement).value)}
-              placeholder="Simulated HTTP error"
-            />
-          </div>
-        {/if}
+          {#if config.shouldFail}
+            <div class="form-group" style="margin-top: 8px;">
+              <label class="form-label" for="http-fail-msg">Failure Error Message</label>
+              <input
+                id="http-fail-msg"
+                class="form-input"
+                value={config.failureMessage ?? ""}
+                oninput={(e) => handleConfigChange("failureMessage", (e.target as HTMLInputElement).value)}
+                placeholder="Simulated HTTP gateway timeout"
+              />
+            </div>
+          {/if}
 
-        <div class="form-group">
-          <label class="checkbox-row">
+          <label class="checkbox-row" style="margin-top: 8px;">
             <input
               type="checkbox"
               checked={config.compensateShouldFail === true}
@@ -185,6 +329,7 @@
             oninput={(e) => handleConfigChange("expression", (e.target as HTMLInputElement).value)}
             placeholder="context.order.total > 100"
           />
+          <span class="form-hint">Descriptive logic expression for branch routing</span>
         </div>
 
         <div class="form-group">
@@ -195,8 +340,8 @@
             value={config.result === false ? "false" : "true"}
             onchange={(e) => handleConfigChange("result", (e.target as HTMLSelectElement).value === "true")}
           >
-            <option value="true">True (Follow 'true' branch)</option>
-            <option value="false">False (Follow 'false' branch)</option>
+            <option value="true">True (Follow 'true' branch in simulation)</option>
+            <option value="false">False (Follow 'false' branch in simulation)</option>
           </select>
         </div>
 
@@ -210,11 +355,19 @@
             min="0"
             max="30000"
             step="500"
-            class="form-input"
+            class="form-input {fieldErrors.waitDuration ? 'has-error' : ''}"
             value={config.durationMs ?? 1000}
-            oninput={(e) => handleConfigChange("durationMs", Number((e.target as HTMLInputElement).value))}
+            oninput={(e) => {
+              const ms = Number((e.target as HTMLInputElement).value);
+              validateWaitDuration(ms);
+              handleConfigChange("durationMs", ms);
+            }}
           />
-          <span class="form-hint">Worker enforces a 30,000ms safety cap</span>
+          {#if fieldErrors.waitDuration}
+            <div class="form-error-msg">⚠️ {fieldErrors.waitDuration}</div>
+          {:else}
+            <span class="form-hint">Worker enforces a 30,000ms safety cap</span>
+          {/if}
         </div>
 
       {:else if selectedNode.data.kind === "custom_task"}
@@ -223,18 +376,38 @@
           <label class="form-label" for="task-name">Task Name</label>
           <input
             id="task-name"
-            class="form-input"
+            class="form-input {fieldErrors.taskName ? 'has-error' : ''}"
             value={config.taskName ?? ""}
-            oninput={(e) => handleConfigChange("taskName", (e.target as HTMLInputElement).value)}
-            placeholder="reserve_inventory / charge_payment"
+            oninput={(e) => {
+              const val = (e.target as HTMLInputElement).value;
+              validateTaskName(val);
+              handleConfigChange("taskName", val);
+            }}
+            placeholder="e.g. reserve_inventory, charge_payment"
           />
+          {#if fieldErrors.taskName}
+            <div class="form-error-msg">⚠️ {fieldErrors.taskName}</div>
+          {/if}
         </div>
 
-        <div class="form-group" style="padding: 10px; background: var(--bg-subtle); border-radius: 6px;">
+        <div class="form-group">
+          <label class="form-label" for="comp-action">Compensation Action Name</label>
+          <input
+            id="comp-action"
+            class="form-input"
+            value={config.compensationAction ?? ""}
+            oninput={(e) => handleConfigChange("compensationAction", (e.target as HTMLInputElement).value)}
+            placeholder="e.g. undo_custom_task, refund_payment"
+          />
+          <span class="form-hint">Named undo action persisted in MongoDB attempt log</span>
+        </div>
+
+        <div class="form-group" style="padding: 10px; background: var(--bg-subtle); border-radius: 6px; border: 1px solid var(--border-color);">
           <span style="font-size: 11px; font-weight: 700; color: var(--accent-primary);">Saga Demo Controls</span>
           <p style="font-size: 10px; color: var(--text-muted); margin: 4px 0 8px;">
-            Toggle to test automatic retry and backward compensation.
+            Simulate failures to demonstrate automatic retry and reverse-order compensation.
           </p>
+
           <label class="checkbox-row" style="margin-bottom: 6px;">
             <input
               type="checkbox"
@@ -268,13 +441,29 @@
         </div>
 
       {:else if selectedNode.data.kind === "trigger"}
-        <div style="padding: 10px; background: var(--bg-subtle); border-radius: 6px; font-size: 11px; color: var(--text-secondary);">
-          Entry point for the workflow. Run automatically begins here.
+        {@const config = selectedNode.data.config ?? {}}
+        <div class="form-group">
+          <label class="form-label" for="trigger-event">Trigger Event Type</label>
+          <select
+            id="trigger-event"
+            class="form-select"
+            value={config.event ?? "manual"}
+            onchange={(e) => handleConfigChange("event", (e.target as HTMLSelectElement).value)}
+          >
+            <option value="manual">Manual Execution</option>
+            <option value="webhook">Incoming Webhook</option>
+            <option value="schedule">Scheduled Cron</option>
+          </select>
+        </div>
+        <div style="padding: 8px 10px; background: var(--bg-subtle); border-radius: 6px; font-size: 11px; color: var(--text-secondary);">
+          Entry point for the workflow. Run execution begins here.
         </div>
       {/if}
 
+      <!-- Delete Node Action -->
       <div style="margin-top: auto; padding-top: 16px; border-top: 1px solid var(--border-color);">
         <button
+          type="button"
           class="btn btn-danger btn-sm"
           style="width: 100%;"
           onclick={() => editor.deleteNode(selectedNode.id)}
@@ -285,8 +474,12 @@
 
     {:else if selectedEdge}
       <div class="inspector-header">
-        <h3 class="inspector-title">Connection</h3>
+        <div>
+          <h3 class="inspector-title">Connection Routing</h3>
+          <span style="font-size: 10px; color: var(--text-muted); font-family: monospace;">{selectedEdge.id}</span>
+        </div>
         <button
+          type="button"
           class="btn-icon"
           onclick={() => editor.selectEdge(null)}
           aria-label="Close inspector"
@@ -296,10 +489,20 @@
       </div>
 
       <div class="form-group">
-        <span class="form-label">Connection Routing</span>
-        <div style="font-size: 12px; margin-top: 4px; padding: 8px; background: var(--bg-subtle); border-radius: 6px;">
-          <div><strong>From:</strong> {sourceNode?.data.label ?? selectedEdge.source}</div>
-          <div style="margin-top: 4px;"><strong>To:</strong> {targetNode?.data.label ?? selectedEdge.target}</div>
+        <span class="form-label">Connection Path</span>
+        <div style="font-size: 12px; margin-top: 4px; padding: 10px; background: var(--bg-subtle); border-radius: 6px; border: 1px solid var(--border-color);">
+          <div>
+            <span style="font-weight: 700; color: var(--text-muted);">From:</span>
+            <span style="font-weight: 600; color: var(--text-primary); margin-left: 6px;">
+              {sourceNode?.data.label ?? selectedEdge.source}
+            </span>
+          </div>
+          <div style="margin-top: 6px;">
+            <span style="font-weight: 700; color: var(--text-muted);">To:</span>
+            <span style="font-weight: 600; color: var(--text-primary); margin-left: 6px;">
+              {targetNode?.data.label ?? selectedEdge.target}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -312,16 +515,17 @@
             value={selectedEdge.data?.branch ?? ""}
             onchange={handleBranchChange}
           >
-            <option value="">Default (No branch constraint)</option>
-            <option value="true">True branch</option>
-            <option value="false">False branch</option>
+            <option value="">Default (Follow unconditionally)</option>
+            <option value="true">True branch (Follow when condition is true)</option>
+            <option value="false">False branch (Follow when condition is false)</option>
           </select>
-          <span class="form-hint">Determines when this path is executed by the worker</span>
+          <span class="form-hint">Determines which downstream branch executes based on condition output</span>
         </div>
       {/if}
 
       <div style="margin-top: auto; padding-top: 16px; border-top: 1px solid var(--border-color);">
         <button
+          type="button"
           class="btn btn-danger btn-sm"
           style="width: 100%;"
           onclick={() => editor.deleteEdge(selectedEdge.id)}
