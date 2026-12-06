@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { COLLECTIONS, INDEX_SPECS } from "./mongo.js";
+import { COLLECTIONS, INDEX_SPECS, MongoWorkflowRepository } from "./mongo.js";
 
 /**
  * These tests pin the index contract from docs/DATA_MODEL.md without needing
@@ -14,7 +14,7 @@ test("unique indexes enforce versions, idempotency keys, memberships, and attemp
     (INDEX_SPECS[collection] ?? []).filter((i) => i.unique).map((i) => i.key);
 
   assert.deepEqual(uniqueOf(COLLECTIONS.workflowVersions), [{ tenantId: 1, workflowId: 1, version: 1 }]);
-  assert.ok(uniqueOf(COLLECTIONS.runs).some((k) => "idempotencyKey" in k && "tenantId" in k));
+  assert.deepEqual(uniqueOf(COLLECTIONS.runs), [{ tenantId: 1, idempotencyKey: 1 }]);
   assert.deepEqual(uniqueOf(COLLECTIONS.memberships), [{ tenantId: 1, userId: 1 }]);
   assert.deepEqual(uniqueOf(COLLECTIONS.stepAttempts), [{ runId: 1, stepId: 1, kind: 1, attempt: 1 }]);
   assert.deepEqual(INDEX_SPECS[COLLECTIONS.stepStates], [{ key: { runId: 1, stepId: 1 }, unique: true }]);
@@ -44,4 +44,47 @@ test("all DATA_MODEL collections are named", () => {
     "workflow_versions",
     "workflows",
   ]);
+});
+
+test("upsertStepAttempt does not duplicate path in $set and $setOnInsert (regression test for MongoDB path conflict)", async () => {
+  let interceptedUpdate: any = null;
+  const mockDb = {
+    collection: (name: string) => {
+      if (name === COLLECTIONS.runs) {
+        return {
+          findOne: async () => ({ _id: "run-1", tenantId: "t-1", status: "running" }),
+        };
+      }
+      if (name === COLLECTIONS.stepAttempts) {
+        return {
+          findOneAndUpdate: async (_filter: any, update: any) => {
+            interceptedUpdate = update;
+            return { _id: "attempt-1", runId: "run-1", stepId: "s-1", kind: "execute", attempt: 1 };
+          },
+        };
+      }
+      return {};
+    },
+  };
+
+  const repo = new MongoWorkflowRepository(mockDb as any);
+  await repo.upsertStepAttempt("t-1", "run-1", "s-1", 1, {
+    status: "running",
+    kind: "execute",
+    startedAt: new Date(),
+  });
+
+  assert.ok(interceptedUpdate);
+  assert.ok(interceptedUpdate.$set);
+  assert.ok(interceptedUpdate.$setOnInsert);
+  assert.equal(interceptedUpdate.$set.kind, "execute");
+  // Regression check: 'kind' must NOT be in $setOnInsert, otherwise MongoDB throws:
+  // MongoServerError: Updating the path 'kind' would create a conflict at 'kind'
+  assert.equal(interceptedUpdate.$setOnInsert.kind, undefined);
+
+  // Check that $set and $setOnInsert have disjoint keys:
+  const setKeys = new Set(Object.keys(interceptedUpdate.$set));
+  const setOnInsertKeys = Object.keys(interceptedUpdate.$setOnInsert);
+  const overlapping = setOnInsertKeys.filter((k) => setKeys.has(k));
+  assert.deepEqual(overlapping, [], "MongoDB update document paths in $set and $setOnInsert must be mutually exclusive");
 });

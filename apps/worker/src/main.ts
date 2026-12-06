@@ -3,6 +3,10 @@ import { Redis } from "ioredis";
 import { loadWorkerConfig } from "@workflow/config";
 import { connectWorkflowRepository } from "@workflow/data";
 import { executeRun } from "./orchestrator.js";
+import { recoverStaleRuns, startPeriodicRecovery, type RecoverySweepMetrics } from "./recovery.js";
+import { createStructuredLogger } from "./logger.js";
+
+const log = createStructuredLogger({ context: { service: "worker" } });
 
 const config = loadWorkerConfig();
 
@@ -26,6 +30,44 @@ async function start(): Promise<void> {
   // consuming any jobs (docs/DATA_MODEL.md).
   const { repository, close: closeMongo } = await connectWorkflowRepository(config.MONGODB_URI);
 
+  // Restart recovery: resume runs stranded without a live job
+  // (lost enqueue / crash mid-run). Non-fatal by design — a recovery
+  // failure must never stop the worker from consuming new jobs.
+  try {
+    const recovered = await recoverStaleRuns(repository, {
+      logger: log,
+      maxRunDurationMs: config.RUN_DEADLINE_MS,
+      concurrency: config.RECOVERY_SWEEP_CONCURRENCY,
+      onMetrics: (m: RecoverySweepMetrics) => log.info("recovery.sweep_metrics", { ...m }),
+    });
+    if (recovered.length) {
+      log.info("recovery.sweep_completed", {
+        recovered: recovered.map((r) => ({ runId: r.runId, tenantId: r.tenantId, outcome: r.outcome })),
+      });
+    }
+  } catch (error) {
+    log.error("recovery.sweep_failed", { error });
+  }
+
+  // Periodic recovery: also catch runs stranded while this worker stays
+  // up (lost job after enqueue, Redis flush). Non-overlapping, non-fatal.
+  const stopPeriodicRecovery = startPeriodicRecovery(repository, {
+    intervalMs: config.RECOVERY_SWEEP_INTERVAL_MS,
+    maxRunDurationMs: config.RUN_DEADLINE_MS,
+    concurrency: config.RECOVERY_SWEEP_CONCURRENCY,
+    onMetrics: (m) => log.info("recovery.sweep_metrics", { ...m, periodic: true }),
+    onRecovered: (results) =>
+      log.info("recovery.periodic_completed", {
+        recovered: results.map((r) => ({ runId: r.runId, tenantId: r.tenantId, outcome: r.outcome })),
+      }),
+    onError: (error) => log.error("recovery.periodic_failed", { error }),
+  });
+
+  // Graceful shutdown: SIGINT/SIGTERM aborts in-flight executions at
+  // the next step boundary (runs stay `running` and resumable), then
+  // the worker drains and closes cleanly.
+  const shutdownController = new AbortController();
+
   const worker = new Worker<RunJob>(
     config.WORKFLOW_QUEUE_NAME,
     async (job: Job<RunJob>) => {
@@ -33,8 +75,8 @@ async function start(): Promise<void> {
       // executeRun is idempotent: already-terminal runs return immediately
       // and succeeded/skipped steps are never re-executed, so BullMQ
       // redelivery after a crash is safe.
-      const outcome = await executeRun({ repository, runId, tenantId });
-      console.log(`Run ${runId} (tenant ${tenantId}) finished with outcome: ${outcome}`);
+      const outcome = await executeRun({ repository, runId, tenantId, logger: log, maxRunDurationMs: config.RUN_DEADLINE_MS, signal: shutdownController.signal });
+      log.info("run.job_completed", { runId, tenantId, outcome });
       return { outcome };
     },
     {
@@ -49,11 +91,16 @@ async function start(): Promise<void> {
     },
   );
 
-  worker.on("ready", () => console.log(`Worker listening on queue '${config.WORKFLOW_QUEUE_NAME}'`));
-  worker.on("failed", (job, error) => console.error(`Job ${job?.id} failed: ${error.message}`));
-  worker.on("error", (error) => console.error(`Worker error: ${error.message}`));
+  worker.on("ready", () => log.info("worker.ready", { queue: config.WORKFLOW_QUEUE_NAME }));
+  worker.on("failed", (job, error) => log.error("worker.job_failed", { jobId: job?.id, runId: job?.data?.runId, tenantId: job?.data?.tenantId, error }));
+  worker.on("error", (error) => log.error("worker.error", { error }));
 
+  let shuttingDown = false;
   async function shutdown() {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    shutdownController.abort();
+    stopPeriodicRecovery();
     await worker.close();
     await closeMongo();
     await connection.quit();
@@ -64,6 +111,6 @@ async function start(): Promise<void> {
 }
 
 start().catch((error) => {
-  console.error(`Worker failed to start: ${error instanceof Error ? error.message : String(error)}`);
+  log.error("worker.start_failed", { error: error instanceof Error ? error : new Error(String(error)) });
   process.exit(1);
 });

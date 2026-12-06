@@ -4,7 +4,8 @@
   import { cancelRun, getRun, startWorkflowRun, type RunDetail } from "$lib/api";
   import ExecutionTimeline from "$lib/components/ExecutionTimeline.svelte";
   import Toast from "$lib/components/Toast.svelte";
-  import { getStatusIcon, getStatusLabel } from "$lib/timeline";
+  import { isTerminalRun, shouldPollRun } from "$lib/run-status";
+  import { calculateDuration, formatTimelineDate, getStatusIcon, getStatusLabel } from "$lib/timeline";
   import { onDestroy, onMount } from "svelte";
 
   const runId = $derived($page.params.id);
@@ -27,8 +28,6 @@
   let isPolling = $state(false);
   let visibilityListener: (() => void) | null = null;
 
-  const TERMINAL_STATUSES = new Set(["succeeded", "failed", "compensated", "cancelled"]);
-
   async function fetchRunDetail(isManual = false) {
     if (!runId) return;
     if (pollInFlight && !isManual) return;
@@ -43,7 +42,7 @@
         run = data;
         error = null;
 
-        if (TERMINAL_STATUSES.has(data.status)) {
+        if (!shouldPollRun(data.status)) {
           stopPolling();
         }
       }
@@ -63,7 +62,7 @@
   function startPolling() {
     stopPolling();
     if (!runId) return;
-    if (run && TERMINAL_STATUSES.has(run.status)) return;
+    if (run && !shouldPollRun(run.status)) return;
 
     isPolling = true;
     scheduleNextPoll();
@@ -75,7 +74,7 @@
       pollTimer = null;
     }
 
-    if (run && TERMINAL_STATUSES.has(run.status)) {
+    if (run && !shouldPollRun(run.status)) {
       stopPolling();
       return;
     }
@@ -108,7 +107,7 @@
 
     // Inactive-page handling: pause when hidden, immediately refresh & resume when visible
     visibilityListener = () => {
-      if (!document.hidden && run && !TERMINAL_STATUSES.has(run.status)) {
+      if (!document.hidden && run && shouldPollRun(run.status)) {
         fetchRunDetail(true).then(() => {
           scheduleNextPoll();
         });
@@ -126,7 +125,7 @@
   });
 
   function openCancelModal() {
-    if (!run || TERMINAL_STATUSES.has(run.status) || run.cancelRequested) return;
+    if (!run || isTerminalRun(run.status) || run.cancelRequested) return;
     showCancelModal = true;
   }
 
@@ -172,40 +171,7 @@
     }
   }
 
-  function formatDate(isoStr: string | null): string {
-    if (!isoStr) return "-";
-    try {
-      const d = new Date(isoStr);
-      if (isNaN(d.getTime())) return isoStr;
-      return d.toLocaleDateString(undefined, {
-        month: "short",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      });
-    } catch {
-      return isoStr;
-    }
-  }
-
-  function calculateDuration(start: string | null, finish: string | null): string {
-    if (!start) return "-";
-    try {
-      const startTime = new Date(start).getTime();
-      if (isNaN(startTime)) return "-";
-      const finishTime = finish ? new Date(finish).getTime() : Date.now();
-      if (isNaN(finishTime)) return "-";
-      const diff = Math.max(0, finishTime - startTime);
-      if (diff < 1000) return `${diff}ms`;
-      if (diff < 60000) return `${(diff / 1000).toFixed(1)}s`;
-      return `${Math.floor(diff / 60000)}m ${Math.floor((diff % 60000) / 1000)}s`;
-    } catch {
-      return "-";
-    }
-  }
-
-  const isTerminal = $derived(run ? TERMINAL_STATUSES.has(run.status) : false);
+  const isTerminal = $derived(run ? isTerminalRun(run.status) : false);
   const totalAttempts = $derived(
     run?.steps?.reduce((acc, step) => acc + (step.attempts?.length ?? 0), 0) ?? 0,
   );
@@ -273,14 +239,14 @@
               </a>
             </span>
             <span>·</span>
-            <span><strong>Created:</strong> {formatDate(run.createdAt)}</span>
+            <span><strong>Created:</strong> {formatTimelineDate(run.createdAt)}</span>
             {#if run.startedAt}
               <span>·</span>
-              <span><strong>Started:</strong> {formatDate(run.startedAt)}</span>
+              <span><strong>Started:</strong> {formatTimelineDate(run.startedAt)}</span>
             {/if}
             {#if run.finishedAt}
               <span>·</span>
-              <span><strong>Finished:</strong> {formatDate(run.finishedAt)}</span>
+              <span><strong>Finished:</strong> {formatTimelineDate(run.finishedAt)}</span>
             {/if}
             <span>·</span>
             <span><strong>Duration:</strong> {calculateDuration(run.startedAt || run.createdAt, run.finishedAt)}</span>

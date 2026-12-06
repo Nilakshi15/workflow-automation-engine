@@ -77,6 +77,29 @@ export interface RunDetail extends RunSummary {
   steps: StepExecutionDetail[];
 }
 
+export interface WorkflowVersionDetail {
+  id: string;
+  workflowId: string;
+  versionNumber: number;
+  createdAt: string;
+  definition: WorkflowDefinition;
+}
+
+export interface RunTraceEvent {
+  id: string;
+  type: string;
+  actorId: string;
+  subjectId: string;
+  createdAt: string;
+  payload: Record<string, unknown> | null;
+}
+
+export interface RunEventsResponse {
+  events: RunTraceEvent[];
+  total: number;
+  nextCursor: string | null;
+}
+
 export class ApiError extends Error {
   constructor(
     public code: string,
@@ -108,12 +131,15 @@ export const TENANT_HEADERS = {
   "x-user-id": DEFAULT_USER_ID,
 } as const;
 
-export const TERMINAL_RUN_STATUSES = new Set([
-  "succeeded",
-  "failed",
-  "compensated",
-  "cancelled",
-]);
+export {
+  TERMINAL_RUN_STATUSES,
+  isTerminalRun,
+  shouldPollRun,
+  statusLabel,
+  statusTone,
+  durationMs,
+  formatDuration,
+} from "./run-status.js";
 
 export function getActiveTenantId(): string {
   if (typeof window !== "undefined") {
@@ -204,6 +230,9 @@ export async function apiRequest<T>(
 
   return body as T;
 }
+
+/** Compatible alias for HEAD code */
+export const apiFetch = apiRequest;
 
 /** Calls POST /api/workflows/validate */
 export async function validateWorkflow(
@@ -396,4 +425,48 @@ export async function cancelRun(id: string, tenantId?: string): Promise<RunSumma
     tenantId,
   );
   return res.run;
+}
+
+/** List immutable published versions for a workflow */
+export async function listWorkflowVersions(
+  workflowId: string,
+  tenantId?: string,
+): Promise<WorkflowVersionDetail[]> {
+  const res = await apiRequest<{ versions: WorkflowVersionDetail[] }>(
+    `/api/workflows/${encodeURIComponent(workflowId)}/versions`,
+    {},
+    tenantId,
+  );
+  return res.versions;
+}
+
+/** Get a specific immutable published workflow version */
+export async function getWorkflowVersion(
+  workflowId: string,
+  versionNumber: number,
+  tenantId?: string,
+): Promise<WorkflowVersionDetail> {
+  const res = await apiRequest<{ version: WorkflowVersionDetail }>(
+    `/api/workflows/${encodeURIComponent(workflowId)}/versions/${versionNumber}`,
+    {},
+    tenantId,
+  );
+  return res.version;
+}
+
+/** List paginated audit trace events for a run */
+export async function listRunEvents(
+  runId: string,
+  params: { limit?: number; cursor?: string } = {},
+  tenantId?: string,
+): Promise<RunEventsResponse> {
+  const query = new URLSearchParams();
+  if (params.limit !== undefined) query.set("limit", String(params.limit));
+  if (params.cursor) query.set("cursor", params.cursor);
+
+  const qs = query.toString();
+  const path = qs
+    ? `/api/runs/${encodeURIComponent(runId)}/events?${qs}`
+    : `/api/runs/${encodeURIComponent(runId)}/events`;
+  return await apiRequest<RunEventsResponse>(path, {}, tenantId);
 }

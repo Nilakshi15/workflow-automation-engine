@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { workflowDefinitionSchema, RUN_STATUSES, STEP_STATUSES, ATTEMPT_STATUSES } from "@workflow/shared";
+import { workflowDefinitionSchema, workflowDraftSchema, RUN_STATUSES, STEP_STATUSES, ATTEMPT_STATUSES } from "@workflow/shared";
 
 /**
  * Zod schemas for the persisted documents in docs/DATA_MODEL.md (Member 4).
@@ -35,7 +35,7 @@ export const workflowDocSchema = z.object({
   id,
   tenantId,
   name: z.string().min(1).max(200),
-  draft: workflowDefinitionSchema,
+  draft: workflowDraftSchema,
   latestVersion: z.number().int().min(0),
   createdAt: z.coerce.date(),
   updatedAt: z.coerce.date(),

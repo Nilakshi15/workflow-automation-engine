@@ -69,6 +69,24 @@ function tenantOf(request: TenantRequest): string {
   return request.tenantId as string;
 }
 
+/** Best-effort audit (Member 4): never fails the request it describes. */
+async function auditEvent(
+  repo: WorkflowRepository,
+  request: TenantRequest & { userId?: string },
+  type: string,
+  subjectId: string,
+  payload?: Record<string, unknown>,
+) {
+  try {
+    const tenantId = request.tenantId;
+    if (!tenantId) return;
+    await repo.recordAuditEvent(tenantId, {
+      actorId: request.userId ?? request.header("x-user-id") ?? "api",
+      type, subjectId, payload,
+    });
+  } catch { /* audit is observability, not the request path */ }
+}
+
 /** Contract 4.1 workflow resource (draft graph inlined, latestVersion null when unpublished). */
 function workflowResource(workflow: WorkflowDoc) {
   return {
@@ -197,6 +215,7 @@ export function createWorkflowRouter(deps: ApiDependencies): Router {
       return;
     }
     const updated = await repo.getWorkflow(tenantId, workflow.id);
+    await auditEvent(repo, request, "workflow.published", workflow.id, { version: version.version });
     response.status(201).json({
       workflow: updated ? workflowResource(updated) : workflowResource(workflow),
       version: {
@@ -206,6 +225,51 @@ export function createWorkflowRouter(deps: ApiDependencies): Router {
         createdAt: iso(version.publishedAt),
       },
     });
+  });
+
+  // --- Published versions (immutable; read-only) -----------------------
+  // The plan's API surface includes `versions` routes: clients must be
+  // able to list/inspect what was published without starting a run.
+  // Tenant-scoped like everything else (cross-tenant workflow = 404).
+  const versionResource = (v: { id: string; workflowId: string; version: number; publishedAt: Date; definition: unknown }) => ({
+    id: v.id,
+    workflowId: v.workflowId,
+    versionNumber: v.version,
+    createdAt: iso(v.publishedAt),
+    definition: v.definition,
+  });
+
+  router.get("/:id/versions", async (request: TenantRequest, response) => {
+    const tenantId = tenantOf(request);
+    const workflow = await repo.getWorkflow(tenantId, paramId(request));
+    if (!workflow) {
+      sendError(response, 404, "workflow_not_found", "Workflow not found.");
+      return;
+    }
+    const versions = (await repo.listVersions(tenantId, workflow.id))
+      .sort((a, b) => a.version - b.version)
+      .map(versionResource);
+    response.json({ versions });
+  });
+
+  router.get("/:id/versions/:version", async (request: TenantRequest, response) => {
+    const tenantId = tenantOf(request);
+    const workflow = await repo.getWorkflow(tenantId, paramId(request));
+    if (!workflow) {
+      sendError(response, 404, "workflow_not_found", "Workflow not found.");
+      return;
+    }
+    const versionNumber = Number(request.params.version);
+    if (!Number.isInteger(versionNumber) || versionNumber < 1) {
+      sendError(response, 404, "version_not_found", "Workflow version not found.");
+      return;
+    }
+    const version = await repo.getVersion(tenantId, workflow.id, versionNumber);
+    if (!version) {
+      sendError(response, 404, "version_not_found", "Workflow version not found.");
+      return;
+    }
+    response.json({ version: versionResource(version) });
   });
 
   // --- Start a run (Week 3, contract Section 5.2) ------------------------
@@ -219,16 +283,25 @@ export function createWorkflowRouter(deps: ApiDependencies): Router {
       return;
     }
 
-    // Repeated request with the same key returns the original run (200).
-    const existing = await repo.getRunByIdempotencyKey(tenantId, idempotencyKey);
-    if (existing) {
-      response.status(200).json({ run: runSummary(existing) });
-      return;
-    }
-
     const workflow = await repo.getWorkflow(tenantId, paramId(request));
     if (!workflow) {
       sendError(response, 404, "workflow_not_found", "Workflow not found.");
+      return;
+    }
+
+    // Repeated request with the same key, tenant, and workflow returns the original run (200).
+    const existing = await repo.getRunByIdempotencyKey(tenantId, idempotencyKey);
+    if (existing) {
+      if (existing.workflowId !== workflow.id) {
+        sendError(
+          response,
+          409,
+          "idempotency_key_conflict",
+          "Idempotency-Key has already been used for a different workflow.",
+        );
+        return;
+      }
+      response.status(200).json({ run: runSummary(existing) });
       return;
     }
     const requestedVersion = (request.body as { versionNumber?: unknown } | undefined)?.versionNumber;
@@ -255,7 +328,17 @@ export function createWorkflowRouter(deps: ApiDependencies): Router {
       version: versionNumber,
       idempotencyKey,
     });
+    if (run.workflowId !== workflow.id) {
+      sendError(
+        response,
+        409,
+        "idempotency_key_conflict",
+        "Idempotency-Key has already been used for a different workflow.",
+      );
+      return;
+    }
     if (created) {
+      await auditEvent(repo, request, "run.started", run.id, { workflowId: workflow.id, version: versionNumber });
       try {
         await deps.enqueueRun({ runId: run.id, tenantId });
       } catch (error) {
@@ -338,6 +421,41 @@ export function createRunsRouter(deps: ApiDependencies): Router {
     });
   });
 
+  // --- Run trace events (Member 3: trace events; Member 4: audit) ------
+  // Tenant-scoped like every run route: another tenant's run is a 404,
+  // so its events (and existence) never leak.
+  router.get("/:id/events", async (request: TenantRequest, response) => {
+    const tenantId = tenantOf(request);
+    const run = await repo.getRun(tenantId, paramId(request));
+    if (!run) {
+      sendError(response, 404, "run_not_found", "Run not found.");
+      return;
+    }
+    // Bounded page, same limit/cursor convention as run history
+    // (Section 5.3): a long-lived run can accumulate many events, so
+    // the response is capped instead of growing without limit.
+    const limitRaw = Number(request.query.limit ?? 100);
+    const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.trunc(limitRaw), 1), 500) : 100;
+    const offset = Math.max(Number.parseInt((request.query.cursor as string) ?? "0", 10) || 0, 0);
+
+    const all = (await repo.listAuditEvents(tenantId, run.id))
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    const events = all.slice(offset, offset + limit).map((e) => ({
+      id: e.id,
+      type: e.type,
+      actorId: e.actorId,
+      subjectId: e.subjectId,
+      createdAt: iso(e.createdAt),
+      payload: e.payload ?? null,
+    }));
+    const nextOffset = offset + limit;
+    response.json({
+      events,
+      total: all.length,
+      nextCursor: nextOffset < all.length ? String(nextOffset) : null,
+    });
+  });
+
   // --- Request cancellation (Section 5.5; worker finalizes it) ---------
   router.post("/:id/cancel", async (request: TenantRequest, response) => {
     const tenantId = tenantOf(request);
@@ -351,6 +469,11 @@ export function createRunsRouter(deps: ApiDependencies): Router {
       return;
     }
     const updated = await repo.requestRunCancellation(tenantId, run.id);
+    await auditEvent(repo, request, "run.cancel_requested", run.id, {
+      status: run.status,
+      previousStatus: run.status,
+      newStatus: updated?.status,
+    });
     response.json({ run: runSummary(updated ?? run) });
   });
 
