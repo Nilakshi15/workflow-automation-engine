@@ -5,6 +5,15 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-12-06 — CI covers integration branches; queue job retention
+
+- CI previously ran only on PRs targeting `main`/`dev`, so PR #14
+  (targeting `integration/week2-week3-audit`) would merge with no CI
+  signal. `pull_request` triggers now include `integration/**`.
+- Queue jobs now carry Redis retention (`removeOnComplete` 1k/24h,
+  `removeOnFail` 5k/7d): MongoDB is the source of truth, so finished
+  BullMQ job hashes no longer accumulate forever.
+
 ## 2026-12-04 — E2E integration suite ported; draft rename sync fixed
 
 - Ported the end-to-end integration suite (`tests/e2e-integration.test.ts`,
