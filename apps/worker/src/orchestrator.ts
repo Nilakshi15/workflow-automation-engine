@@ -166,12 +166,11 @@ async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRu
   const attempts = await repo.listStepAttempts(tenantId, runId);
   const completedOrder: string[] = []; // succeeded steps, in execution order
   const conditionResults = new Map<string, boolean>();
-  // Restore execution order deterministically after recovery (integrated
-  // from the Week 2-3 audit branch, hardened here): succeeded steps are
-  // ordered by their earliest succeeded-attempt finish time, with the
-  // graph's topological order as the tie-breaker. Timestamps alone are
-  // not enough — fast steps routinely finish within the same
-  // millisecond, and step-state storage order is not guaranteed — while
+  // Restore execution order deterministically after recovery: succeeded
+  // steps are ordered by their earliest succeeded-attempt finish time,
+  // with the graph's topological order as the tie-breaker. Timestamps
+  // alone are not enough (fast steps routinely finish within the same
+  // millisecond, and step-state storage order is not guaranteed), while
   // execution always follows topological order, so the tie-break makes
   // the restored order (and therefore reverse compensation) exact.
   const topoIndex = new Map(topologicalOrder(definition).map((id, i) => [id, i] as const));
@@ -384,9 +383,7 @@ async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRu
     if (deadlineExceeded()) return failByDeadline();
 
     // An unregistered step kind is a terminal step failure, not a
-    // stranded run: previously this throw escaped executeRun, leaving
-    // the run `running` forever while the recovery sweep re-threw on
-    // it every cycle. Fail the step, record the reason, compensate.
+    // stranded run: fail the step, record the reason, and compensate.
     let handler: ReturnType<typeof getHandler>;
     try {
       handler = getHandler(node.type, registry);
@@ -459,9 +456,7 @@ async function executeRunInternal(options: ExecuteRunOptions): Promise<ExecuteRu
     return compensate();
   }
 
-  // Honour cancellation requested while the final step was executing
-  // (integrated from the Week 2-3 audit branch): a cancel that lands
-  // during the last step must not be overwritten by success.
+  // Honour cancellation requested while the final step was executing.
   if (await cancellationRequested()) return cancelRun();
   await transitionRun("succeeded");
   await audit("run.succeeded");

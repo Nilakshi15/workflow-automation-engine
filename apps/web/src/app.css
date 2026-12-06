@@ -382,6 +382,12 @@
     border: 1px solid #cbd5e1;
   }
 
+  .badge-skipped {
+    background: #f1f5f9;
+    color: #64748b;
+    border: 1px solid #e2e8f0;
+  }
+
   .badge-pending {
     background: #f8fafc;
     color: #64748b;
@@ -768,6 +774,21 @@
     box-shadow: 0 0 0 2px var(--accent-subtle);
   }
 
+  .form-input.has-error, .form-select.has-error {
+    border-color: var(--accent-red) !important;
+    background-color: var(--accent-red-subtle) !important;
+  }
+
+  .form-error-msg {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--accent-red);
+    margin-top: 3px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
   .form-hint {
     font-size: 10px;
     color: var(--text-muted);
@@ -808,6 +829,38 @@
   .flow-node-card.has-error {
     border-color: var(--accent-red) !important;
     background: #fffafa;
+  }
+
+  .flow-node-card.status-running {
+    border-color: #3b82f6 !important;
+    box-shadow: 0 0 0 2px #dbeafe, 0 4px 12px rgba(59, 130, 246, 0.15);
+    background: #f8faff;
+  }
+
+  .flow-node-card.status-succeeded {
+    border-color: #10b981 !important;
+    background: #fcfdfd;
+  }
+
+  .flow-node-card.status-failed {
+    border-color: #ef4444 !important;
+    background: #fffdfd;
+  }
+
+  .flow-node-card.status-compensating {
+    border-color: #f97316 !important;
+    background: #fffcf9;
+  }
+
+  .flow-node-card.status-compensated {
+    border-color: #f59e0b !important;
+    background: #fffdfa;
+  }
+
+  .flow-node-card.status-skipped {
+    border-color: #cbd5e1 !important;
+    background: #f8fafc;
+    opacity: 0.8;
   }
 
   .node-header {
@@ -1054,8 +1107,29 @@
     background: #fffefb;
   }
 
+  .timeline-card.compensating {
+    border-color: #ffedd5;
+    background: #fffbf7;
+  }
+
   .timeline-card.succeeded {
     border-color: #a7f3d0;
+  }
+
+  .timeline-card.running {
+    border-color: #bfdbfe;
+    background: #f8faff;
+  }
+
+  .timeline-card.cancelled {
+    border-color: #cbd5e1;
+    background: #f8fafc;
+  }
+
+  .timeline-card.skipped {
+    border-color: #e2e8f0;
+    background: #f8fafc;
+    opacity: 0.85;
   }
 
   .attempt-pill {

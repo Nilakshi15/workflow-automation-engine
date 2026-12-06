@@ -2,6 +2,8 @@
   import { goto } from "$app/navigation";
   import { cancelRun, listRuns, type RunSummary } from "$lib/api";
   import Toast from "$lib/components/Toast.svelte";
+  import { isTerminalRun } from "$lib/run-status";
+  import { calculateDuration, formatTimelineDate, getStatusIcon, getStatusLabel } from "$lib/timeline";
   import { onMount } from "svelte";
 
   let runs = $state<RunSummary[]>([]);
@@ -12,6 +14,10 @@
   let toastMessage = $state<string | null>(null);
   let toastType = $state<"success" | "error" | "info">("info");
   let autoRefresh = $state(true);
+
+  // Cancellation confirmation modal
+  let confirmingCancelRunId = $state<string | null>(null);
+  let cancelling = $state(false);
 
   async function loadRuns() {
     loading = true;
@@ -34,51 +40,36 @@
     loadRuns();
 
     const interval = setInterval(() => {
-      if (autoRefresh) {
+      if (autoRefresh && !document.hidden) {
         loadRuns();
       }
-    }, 3000);
+    }, 2000);
 
     return () => clearInterval(interval);
   });
 
-  async function handleCancel(runId: string, event: MouseEvent) {
+  function promptCancel(runId: string, event: MouseEvent) {
     event.stopPropagation();
+    confirmingCancelRunId = runId;
+  }
+
+  async function executeCancel() {
+    if (!confirmingCancelRunId || cancelling) return;
+    const runId = confirmingCancelRunId;
+    cancelling = true;
+
     try {
       await cancelRun(runId);
       toastMessage = `Cancellation requested for run ${runId.slice(0, 8)}...`;
       toastType = "info";
+      confirmingCancelRunId = null;
       await loadRuns();
     } catch (err) {
       toastMessage = err instanceof Error ? err.message : "Failed to cancel run.";
       toastType = "error";
+    } finally {
+      cancelling = false;
     }
-  }
-
-  function formatDate(isoStr: string | null): string {
-    if (!isoStr) return "-";
-    try {
-      const d = new Date(isoStr);
-      return d.toLocaleDateString(undefined, {
-        month: "short",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      });
-    } catch {
-      return isoStr;
-    }
-  }
-
-  function calculateDuration(start: string | null, finish: string | null): string {
-    if (!start) return "-";
-    const startTime = new Date(start).getTime();
-    const finishTime = finish ? new Date(finish).getTime() : Date.now();
-    const diff = Math.max(0, finishTime - startTime);
-    if (diff < 1000) return `${diff}ms`;
-    if (diff < 60000) return `${(diff / 1000).toFixed(1)}s`;
-    return `${Math.floor(diff / 60000)}m ${Math.floor((diff % 60000) / 1000)}s`;
   }
 </script>
 
@@ -96,7 +87,7 @@
     <div style="display: flex; align-items: center; gap: 12px;">
       <label style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-secondary); cursor: pointer;">
         <input type="checkbox" bind:checked={autoRefresh} />
-        <span>Live polling (3s)</span>
+        <span>Live polling (2s)</span>
       </label>
       <button class="btn btn-secondary btn-sm" onclick={loadRuns} disabled={loading}>
         <span>🔄</span>
@@ -112,9 +103,9 @@
   {/if}
 
   <!-- Filters Toolbar -->
-  <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px;">
-    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-      {#each ["all", "running", "succeeded", "failed", "compensating", "compensated", "cancelled"] as status}
+  <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; flex-wrap: wrap;">
+    <div style="display: flex; gap: 6px; flex-wrap: wrap;" role="group" aria-label="Filter runs by status">
+      {#each ["all", "pending", "running", "succeeded", "failed", "compensating", "compensated", "cancelled"] as status}
         <button
           class="btn btn-sm {statusFilter === status ? 'btn-primary' : 'btn-secondary'}"
           onclick={() => {
@@ -122,7 +113,7 @@
             loadRuns();
           }}
         >
-          {status}
+          {status === "all" ? "All" : getStatusLabel(status)}
         </button>
       {/each}
     </div>
@@ -191,7 +182,7 @@
                 {calculateDuration(run.startedAt, run.finishedAt)}
               </td>
               <td style="font-size: 11px; color: var(--text-muted);">
-                {formatDate(run.startedAt || run.createdAt)}
+                {formatTimelineDate(run.startedAt || run.createdAt)}
               </td>
               <td style="text-align: right;">
                 <div style="display: inline-flex; gap: 8px;">
@@ -203,11 +194,11 @@
                     View Details
                   </a>
 
-                  {#if run.status === "running" || run.status === "pending" || run.status === "compensating"}
+                  {#if !isTerminalRun(run.status)}
                     {#if !run.cancelRequested}
                       <button
                         class="btn btn-danger btn-sm"
-                        onclick={(e) => handleCancel(run.id, e)}
+                        onclick={(e) => promptCancel(run.id, e)}
                         title="Request cancellation"
                       >
                         Cancel
@@ -224,6 +215,29 @@
   </div>
 </div>
 
+{#if confirmingCancelRunId}
+  <div class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-cancel-title">
+    <div class="modal-card">
+      <h3 id="modal-cancel-title" style="font-size: 16px; font-weight: 700; margin: 0 0 10px; color: var(--text-primary);">
+        Confirm Cancellation
+      </h3>
+      <p style="font-size: 12px; color: var(--text-secondary); line-height: 1.5; margin: 0 0 18px;">
+        Request cancellation of execution <code style="font-weight: 600;">{confirmingCancelRunId}</code>?
+        The worker will halt execution safely at the next step boundary.
+      </p>
+
+      <div style="display: flex; justify-content: flex-end; gap: 10px;">
+        <button class="btn btn-secondary btn-sm" onclick={() => (confirmingCancelRunId = null)} disabled={cancelling}>
+          Keep Running
+        </button>
+        <button class="btn btn-danger btn-sm" onclick={executeCancel} disabled={cancelling}>
+          {cancelling ? "Requesting..." : "Confirm Cancellation"}
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
 {#if toastMessage}
   <Toast
     message={toastMessage}
@@ -231,3 +245,29 @@
     ondismiss={() => (toastMessage = null)}
   />
 {/if}
+
+<style>
+  .modal-backdrop {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.4);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+    padding: 20px;
+  }
+
+  .modal-card {
+    background: var(--bg-surface, #ffffff);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 24px;
+    max-width: 440px;
+    width: 100%;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.15);
+  }
+</style>

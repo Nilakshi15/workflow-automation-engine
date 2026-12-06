@@ -114,7 +114,7 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
     assertValidDraft(draft);
     const doc = this.workflows.get(this.key(tenantId, workflowId));
     if (!doc) return null;
-    doc.name = draft.name; // renaming via draft save renames the workflow
+    doc.name = draft.name;
     doc.draft = clone(draft);
     doc.updatedAt = new Date();
     return clone(doc);
@@ -198,6 +198,7 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
   async listRuns(tenantId: string, filter?: { status?: RunStatus }): Promise<RunDoc[]> {
     return [...this.runs.values()]
       .filter((r) => r.tenantId === tenantId && (!filter?.status || r.status === filter.status))
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
       .map(clone);
   }
 
@@ -213,7 +214,7 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
     if (patch && "error" in patch) run.error = patch.error ?? null;
     run.updatedAt = new Date();
     if (status === "running" && !run.startedAt) run.startedAt = run.updatedAt;
-    if (["succeeded", "compensated", "cancelled"].includes(status)) run.finishedAt = run.updatedAt;
+    if (["succeeded", "failed", "compensated", "cancelled"].includes(status)) run.finishedAt = run.updatedAt;
     return clone(run);
   }
 

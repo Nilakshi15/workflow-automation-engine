@@ -27,6 +27,9 @@ async function start(): Promise<void> {
 
   const queueName = process.env.WORKFLOW_QUEUE_NAME ?? "workflow-runs";
   const connection = new Redis(process.env.REDIS_URL ?? config.REDIS_URL, { maxRetriesPerRequest: null });
+  connection.on("error", (error) => {
+    console.warn(`Redis connection warning: ${error.message}`);
+  });
   const queue = new Queue(queueName, { connection });
 
   // Contract D4 dev auth: require membership-checked tenant headers and

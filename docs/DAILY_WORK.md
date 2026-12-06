@@ -58,7 +58,8 @@ seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
 | 2026-12-03 | `34b8538` | One-command demo rehearsal (`npm run demo`) for the Week 3 checkpoint |
 | 2026-12-04 | `7b156a6` | E2E integration suite ported + wired into `npm test`; draft-save name sync fixed (memory + Mongo) with regression test |
 | 2026-12-06 | `6de61cf` | CI now runs for PRs into `integration/**` (PR #14 gets a signal); BullMQ job retention so Redis does not grow forever |
-| 2026-12-06 | _this commit_ | Week 4 Member 3 close-out: corrected stale `docs/ORCHESTRATION.md` sections + acceptance-verification matrix mapping every orchestration criterion to its proving test |
+| 2026-12-06 | `748da38` | Week 4 Member 3 close-out: corrected stale `docs/ORCHESTRATION.md` sections + acceptance-verification matrix mapping every orchestration criterion to its proving test |
+| 2026-12-06 | _this commit_ | Refreshed PR #11 onto `dev` after PR #16 merged the Week 1-3 reconciliation: conflicts resolved (both sides' tests kept), full suite re-verified (171 tests + demo) |
 
 ## Backlog — Member 3 only (real work, in order)
 

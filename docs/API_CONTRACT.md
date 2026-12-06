@@ -78,8 +78,8 @@ same schema.** Do not wrap it in a `definition` object.
 | GET | `/api/workflows/:id/versions/:version` | Get one published version | Week 2 | Implemented |
 | GET | `/api/runs` | Run history | Week 3 | Implemented |
 | GET | `/api/runs/:id` | Run details and timeline | Week 3 | Implemented |
+| GET | `/api/runs/:id/events` | Run trace events (audit timeline, paginated) | Week 3–4 | Implemented |
 | POST | `/api/runs/:id/cancel` | Request cancellation (optional) | Week 4, if time permits | Implemented |
-| GET | `/api/runs/:id/events` | Run trace events (audit timeline) | Week 4 | Implemented |
 
 No delete endpoints in the MVP.
 

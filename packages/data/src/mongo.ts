@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { MongoClient, type Collection, type Db, type Document, type IndexDescription } from "mongodb";
+import {
+  MongoClient,
+  MongoServerError,
+  type Collection,
+  type Db,
+  type Document,
+  type IndexDescription,
+} from "mongodb";
 import { workflowDefinitionSchema, workflowDraftSchema } from "@workflow/shared";
 import type { WorkflowRepository, CreateRunInput, StepAttemptPatch } from "./repository.js";
 import type {
@@ -213,30 +220,59 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     return docs.map((d) => fromStored<WorkflowVersionDoc>(d as never)).filter((d) => d !== null);
   }
 
-  async createRun(tenantId: string, input: CreateRunInput): Promise<{ run: RunDoc; created: boolean }> {
-    const existing = await this.runs().findOne({ tenantId, idempotencyKey: input.idempotencyKey });
-    if (existing) return { run: fromStored<RunDoc>(existing as never)!, created: false };
+  async createRun(
+  tenantId: string,
+  input: CreateRunInput,
+): Promise<{ run: RunDoc; created: boolean }> {
+  const existing = await this.runs().findOne({
+    tenantId,
+    idempotencyKey: input.idempotencyKey,
+  });
 
-    const workflow = await this.getWorkflow(tenantId, input.workflowId);
-    if (!workflow) throw new Error("Workflow not found for this tenant.");
-    const version = await this.getVersion(tenantId, input.workflowId, input.version);
-    if (!version) throw new Error("Workflow version not found for this tenant.");
-
-    const now = new Date();
-    const run: RunDoc = {
-      id: randomUUID(),
-      tenantId,
-      ...input,
-      status: "pending",
-      cancelRequested: false,
-      error: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-    await this.runs().insertOne(toStored(run) as never);
-    return { run, created: true };
+  if (existing) {
+    return { run: fromStored<RunDoc>(existing as never)!, created: false };
   }
 
+  const workflow = await this.getWorkflow(tenantId, input.workflowId);
+  if (!workflow) throw new Error("Workflow not found for this tenant.");
+
+  const version = await this.getVersion(tenantId, input.workflowId, input.version);
+  if (!version) throw new Error("Workflow version not found for this tenant.");
+
+  const now = new Date();
+
+  const run: RunDoc = {
+    id: randomUUID(),
+    tenantId,
+    ...input,
+    status: "pending",
+    cancelRequested: false,
+    error: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  try {
+    await this.runs().insertOne(toStored(run) as never);
+    return { run, created: true };
+  } catch (error) {
+    if (error instanceof MongoServerError && error.code === 11000) {
+      const duplicate = await this.runs().findOne({
+        tenantId,
+        idempotencyKey: input.idempotencyKey,
+      });
+
+      if (duplicate) {
+        return {
+          run: fromStored<RunDoc>(duplicate as never)!,
+          created: false,
+        };
+      }
+    }
+
+    throw error;
+  }
+}
   async getRun(tenantId: string, runId: string): Promise<RunDoc | null> {
     const doc = await this.runs().findOne({ _id: runId, tenantId });
     return fromStored<RunDoc>(doc as never);
@@ -250,7 +286,7 @@ export class MongoWorkflowRepository implements WorkflowRepository {
   async listRuns(tenantId: string, filter?: { status?: RunStatus }): Promise<RunDoc[]> {
     const query: Record<string, unknown> = { tenantId };
     if (filter?.status) query.status = filter.status;
-    const docs = await this.runs().find(query).toArray();
+    const docs = await this.runs().find(query).sort({ createdAt: -1 }).toArray();
     return docs.map((d) => fromStored<RunDoc>(d as never)).filter((d) => d !== null);
   }
 
@@ -260,11 +296,13 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     status: RunStatus,
     patch?: { error?: { message: string } | null },
   ): Promise<RunDoc | null> {
+    const existing = await this.getRun(tenantId, runId);
+    if (!existing) return null;
     const now = new Date();
     const $set: Record<string, unknown> = { status, updatedAt: now };
     if (patch && "error" in patch) $set.error = patch.error ?? null;
-    if (status === "running") $set.startedAt = now;
-    if (["succeeded", "compensated", "cancelled"].includes(status)) $set.finishedAt = now;
+    if (status === "running" && !existing.startedAt) $set.startedAt = now;
+    if (["succeeded", "failed", "compensated", "cancelled"].includes(status)) $set.finishedAt = now;
     const doc = await this.runs().findOneAndUpdate(
       { _id: runId, tenantId },
       { $set },
@@ -306,7 +344,7 @@ export class MongoWorkflowRepository implements WorkflowRepository {
   async listStepAttempts(tenantId: string, runId: string): Promise<StepAttemptDoc[]> {
     const run = await this.getRun(tenantId, runId);
     if (!run) return [];
-    const docs = await this.attempts().find({ tenantId, runId }).sort({ stepId: 1, attempt: 1 }).toArray();
+    const docs = await this.attempts().find({ tenantId, runId }).sort({ stepId: 1, kind: 1, attempt: 1 }).toArray();
     return docs.map((d) => fromStored<StepAttemptDoc>(d as never)).filter((d) => d !== null);
   }
 
@@ -339,7 +377,7 @@ export class MongoWorkflowRepository implements WorkflowRepository {
   async listStepStates(tenantId: string, runId: string): Promise<StepStateDoc[]> {
     const run = await this.getRun(tenantId, runId);
     if (!run) return [];
-    const docs = await this.stepStates().find({ tenantId, runId }).toArray();
+    const docs = await this.stepStates().find({ tenantId, runId }).sort({ createdAt: 1 }).toArray();
     return docs.map((d) => fromStored<StepStateDoc>(d as never)).filter((d) => d !== null);
   }
 
@@ -383,7 +421,7 @@ export class MongoWorkflowRepository implements WorkflowRepository {
   async listAuditEvents(tenantId: string, subjectId?: string): Promise<AuditEventDoc[]> {
     const query: Record<string, unknown> = { tenantId };
     if (subjectId) query.subjectId = subjectId;
-    const docs = await this.audit().find(query).toArray();
+    const docs = await this.audit().find(query).sort({ createdAt: 1 }).toArray();
     return docs.map((d) => fromStored<AuditEventDoc>(d as never)).filter((d) => d !== null);
   }
 }

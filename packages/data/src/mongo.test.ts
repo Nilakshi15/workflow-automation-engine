@@ -14,7 +14,7 @@ test("unique indexes enforce versions, idempotency keys, memberships, and attemp
     (INDEX_SPECS[collection] ?? []).filter((i) => i.unique).map((i) => i.key);
 
   assert.deepEqual(uniqueOf(COLLECTIONS.workflowVersions), [{ tenantId: 1, workflowId: 1, version: 1 }]);
-  assert.ok(uniqueOf(COLLECTIONS.runs).some((k) => "idempotencyKey" in k && "tenantId" in k));
+  assert.deepEqual(uniqueOf(COLLECTIONS.runs), [{ tenantId: 1, idempotencyKey: 1 }]);
   assert.deepEqual(uniqueOf(COLLECTIONS.memberships), [{ tenantId: 1, userId: 1 }]);
   assert.deepEqual(uniqueOf(COLLECTIONS.stepAttempts), [{ runId: 1, stepId: 1, kind: 1, attempt: 1 }]);
   assert.deepEqual(INDEX_SPECS[COLLECTIONS.stepStates], [{ key: { runId: 1, stepId: 1 }, unique: true }]);

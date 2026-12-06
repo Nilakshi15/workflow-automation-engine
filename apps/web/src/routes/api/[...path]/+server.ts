@@ -1,7 +1,9 @@
-
-import { env } from "$env/dynamic/private";
+﻿import { env } from "$env/dynamic/private";
 import type { RequestHandler } from "./$types";
 
+/**
+ * Forwards /api/* to the Express API.
+ */
 const forward: RequestHandler = async ({ request, params, url }) => {
   const target = new URL(
     `/api/${params.path}${url.search}`,
@@ -14,6 +16,7 @@ const forward: RequestHandler = async ({ request, params, url }) => {
     "content-type",
     "x-tenant-id",
     "x-user-id",
+    "authorization",
     "idempotency-key",
   ]) {
     const value = request.headers.get(name);

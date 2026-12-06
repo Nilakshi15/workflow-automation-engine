@@ -2,13 +2,8 @@
   "name": "workflow-automation-engine",
   "version": "0.1.0",
   "private": true,
-  "workspaces": [
-    "packages/*",
-    "apps/*"
-  ],
-  "engines": {
-    "node": ">=20"
-  },
+  "workspaces": ["packages/*", "apps/*"],
+  "engines": { "node": ">=20" },
   "scripts": {
     "postinstall": "npm run build -w @workflow/config -w @workflow/shared -w @workflow/data",
     "infra:up": "docker compose up -d",
@@ -18,8 +13,8 @@
     "dev:worker": "npm --workspace @workflow/worker run dev",
     "build": "npm run build --workspaces --if-present",
     "test": "npm run test --workspaces --if-present && npm run test:e2e",
+    "test:e2e": "tsx --test tests/e2e-integration.test.ts",
     "check": "npm --workspace @workflow/web run check",
-    "demo": "npm run build && node --test apps/worker/dist/demo.test.js apps/worker/dist/recovery.test.js apps/worker/dist/orchestrator.test.js",
-    "test:e2e": "tsx --test tests/e2e-integration.test.ts"
+    "demo": "npm run build && node --test apps/worker/dist/demo.test.js apps/worker/dist/recovery.test.js apps/worker/dist/orchestrator.test.js"
   }
 }

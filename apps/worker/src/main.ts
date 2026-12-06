@@ -35,7 +35,9 @@ async function start(): Promise<void> {
   // failure must never stop the worker from consuming new jobs.
   try {
     const recovered = await recoverStaleRuns(repository, {
-      logger: log, maxRunDurationMs: config.RUN_DEADLINE_MS, concurrency: config.RECOVERY_SWEEP_CONCURRENCY,
+      logger: log,
+      maxRunDurationMs: config.RUN_DEADLINE_MS,
+      concurrency: config.RECOVERY_SWEEP_CONCURRENCY,
       onMetrics: (m: RecoverySweepMetrics) => log.info("recovery.sweep_metrics", { ...m }),
     });
     if (recovered.length) {

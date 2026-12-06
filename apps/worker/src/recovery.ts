@@ -125,7 +125,12 @@ export function startPeriodicRecovery(
   const timer = setInterval(() => {
     if (sweeping) return; // skip tick: previous sweep still running
     sweeping = true;
-    recoverStaleRuns(repository, { staleAfterMs: options.staleAfterMs, maxRunDurationMs: options.maxRunDurationMs, concurrency: options.concurrency, onMetrics: options.onMetrics })
+    recoverStaleRuns(repository, {
+      staleAfterMs: options.staleAfterMs,
+      maxRunDurationMs: options.maxRunDurationMs,
+      concurrency: options.concurrency,
+      onMetrics: options.onMetrics,
+    })
       .then((results) => {
         if (results.length) options.onRecovered?.(results);
       })
