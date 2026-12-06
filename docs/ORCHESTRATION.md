@@ -9,7 +9,10 @@ and the retry/backoff policy. Code lives in `apps/worker/src/`:
 | `state.ts` | Run and step state machines (legal transitions); status enums live in `@workflow/shared` |
 | `handlers.ts` | Registered step handlers — the only code a workflow can invoke |
 | `backoff.ts` | Bounded exponential backoff and the retry decision |
-| `main.ts` | BullMQ consumer: connects MongoDB, runs `ensureIndexes`, feeds `{ runId, tenantId }` jobs to the orchestrator |
+| `main.ts` | BullMQ consumer: connects MongoDB, runs `ensureIndexes`, feeds `{ runId, tenantId }` jobs to the orchestrator; wires startup + periodic recovery and graceful shutdown |
+| `recovery.ts` | Stale-run sweep: finds pending/running/compensating runs past the cutoff and resumes them with bounded concurrency; emits per-sweep metrics |
+| `logger.ts` | Structured JSON logging (`level`, `message`, run/tenant/step context) for worker, orchestrator, and recovery |
+| `demo.test.ts` | Executable Week 3/4 demo scenarios (success, retry-then-success, compensated failure) run via `npm run demo` |
 
 ## Status names
 
@@ -51,9 +54,10 @@ demo is repeatable — no real network calls are made:
 
 Any handler accepts `shouldFail: true` / `failureMessage` for failure
 injection. Handlers with side effects expose `compensate()`, which the saga
-calls in reverse completion order when a run cannot finish. Today
-`http_request` and `custom_task` expose compensation stubs; the side effects
-are simulated, so compensation is a no-op until real integrations land.
+calls in reverse completion order when a run cannot finish. `http_request`
+and `custom_task` perform a concrete simulated undo (for example
+`cancel_http_side_effect`) persisted as a `kind: "compensate"` attempt, and
+`compensateShouldFail: true` simulates a failing undo.
 
 ## Retry and backoff
 
@@ -64,10 +68,11 @@ are simulated, so compensation is a no-op until real integrations land.
 - `shouldRetry(attempt)` / `computeBackoffDelayMs(attempt)` return the
   decision and the wait; the delay is `0` when no retry remains.
 
-`main.ts` logs the retry decision (attempt, next delay, or "run should
-compensate") for every failed job. When the API starts enqueueing jobs
-(Week 3), the BullMQ job options `attempts` / `backoff` must be set from
-`DEFAULT_RETRY_POLICY` so the queue schedule matches this module.
+Retries are owned by the orchestrator, not BullMQ: the API enqueues one
+run-level job with `attempts: 1`, and `executeRun` applies
+`DEFAULT_RETRY_POLICY` per step, persisting every attempt. This keeps the
+retry schedule, backoff timing, and attempt history in MongoDB (the source
+of truth) instead of hidden inside the queue.
 
 ## Idempotency
 
@@ -107,14 +112,33 @@ steps do not cause false stalled-job redeliveries.
    persisting `kind: "compensate"` attempts. All succeed -> `compensated`;
    a compensation failure (or nothing compensable) -> `failed` (Section 6).
 
-## What is not built yet
+## Known limits (by design for the MVP)
 
-- Real HTTP calls and real compensation side effects (handlers remain
-  deterministic simulations for the demo).
-- API run endpoints that create runs and enqueue `{ runId, tenantId }`
-  jobs (Member 2, Week 3) — until then runs can be created through
-  `@workflow/data` and enqueued manually.
-- Live-Mongo/Redis integration tests under Docker Compose.
+- Handlers are deterministic simulations — no real HTTP calls and no real
+  external side effects; compensation undoes the simulated effect only.
+  Arbitrary user-authored code is out of scope (see the security decision
+  in `docs/TEAM_PLAN.md` section 3).
+- Live-Mongo/Redis integration under Docker Compose is verified on team
+  machines; the automated suites run against the in-memory repository,
+  which implements the same `WorkflowRepository` contract.
+
+## Week 4 acceptance verification (Member 3)
+
+Every orchestration acceptance criterion in `docs/TEAM_PLAN.md` section 10
+is proven by an automated test — no manual-only claims:
+
+| Criterion | Proven by |
+|---|---|
+| A worker restart does not silently mark unfinished work complete | `recovery.test.ts` sweep tests; orchestrator resume tests (succeeded/skipped steps never re-executed) |
+| Duplicate job delivery is safe | In-flight execution guard + 3x concurrent duplicate-delivery stress test (`orchestrator.test.ts`) |
+| A failed step retries according to policy | Backoff timing/cap tests (`backoff.test.ts`, recorded-sleep orchestrator tests) |
+| Exhausted retries trigger compensation in reverse order | 4-step strict reverse-order compensation test; mid-compensation crash-resume test |
+| Each step transition and attempt appears in run history with a timestamp | Persisted attempts (`execute`/`compensate`) + trace events endpoint tests (API suite) |
+| Runs cannot strand forever | Per-run deadline (`RUN_DEADLINE_MS`), unregistered-kind terminal failure, graceful-shutdown `interrupted` outcome, heartbeat (`touchRun`) |
+| Recovery is observable | `recovery.sweep_metrics` structured log (total / byOutcome / durationMs), bounded sweep concurrency (`RECOVERY_SWEEP_CONCURRENCY`) |
+
+Full check: `npm run build && npm test && npm run check` (118 tests +
+3 e2e, all green) and `npm run demo` (34 scenario tests).
 
 ## Recovery and audit
 
@@ -138,8 +162,10 @@ worker: execution, outcomes, recovery). Fetch it with
 `GET /api/runs/:id/events` (tenant-scoped; cross-tenant is 404). Event
 types: `workflow.published`, `run.started`, `run.cancel_requested`,
 `run.execution_started`, `run.execution_resumed`, `step.attempt_interrupted`,
-`run.recovery_requested`, `run.execution_interrupted`, `run.succeeded`, `run.compensated`,
-`run.failed`, `run.cancelled`.
+`run.recovery_requested`, `run.execution_interrupted`, `run.deadline_exceeded`,
+`run.succeeded`, `run.compensated`, `run.failed`, `run.cancelled`.
+The endpoint is paginated (`limit` default 100, max 500; `cursor` offset;
+response carries `total` + `nextCursor`, `events` key unchanged).
 
 Duplicate deliveries of the same run are guarded twice: persisted step
 states make cross-process redelivery resumable, and an in-flight

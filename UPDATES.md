@@ -5,6 +5,19 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-12-06 — Orchestration docs corrected; Week 4 acceptance matrix
+
+- `docs/ORCHESTRATION.md` no longer describes Week 2-era state: the file
+  table now includes `recovery.ts`/`logger.ts`/`demo.test.ts`, handler
+  compensation is documented as the concrete simulated undo it is,
+  retries are documented as orchestrator-owned (not BullMQ), and the
+  trace-events section covers pagination and `run.deadline_exceeded`.
+- Added a Week 4 acceptance-verification matrix mapping every
+  orchestration criterion in the team plan (restart safety, duplicate
+  delivery, retry policy, compensation order, attempt history,
+  no stranded runs, recovery observability) to the automated test that
+  proves it.
+
 ## 2026-12-06 — CI covers integration branches; queue job retention
 
 - CI previously ran only on PRs targeting `main`/`dev`, so PR #14
