@@ -4,6 +4,7 @@
   import TopBar from "$lib/components/TopBar.svelte";
 
   let { children } = $props();
+  let mobileMenuOpen = $state(false);
 </script>
 
 <svelte:head>
@@ -12,9 +13,17 @@
 
 <a class="skip-link" href="#main-content">Skip to content</a>
 <div class="app-layout">
-  <Sidebar />
+  {#if mobileMenuOpen}
+    <div
+      class="sidebar-backdrop"
+      aria-hidden="true"
+      onclick={() => (mobileMenuOpen = false)}
+    ></div>
+  {/if}
+
+  <Sidebar open={mobileMenuOpen} onclose={() => (mobileMenuOpen = false)} />
   <div class="main-content">
-    <TopBar />
+    <TopBar onmenu={() => (mobileMenuOpen = !mobileMenuOpen)} menuOpen={mobileMenuOpen} />
     <main id="main-content">
       {@render children()}
     </main>

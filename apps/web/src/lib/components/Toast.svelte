@@ -15,7 +15,7 @@
 
 <div class="toast-container" role="status" aria-live="polite">
   <div class="toast {isSuccess ? 'success' : isError ? 'error' : 'info'}">
-    <div style="font-size: 16px;">
+    <div style="font-size: 16px;" aria-hidden="true">
       {#if isSuccess}
         ✅
       {:else if isError}

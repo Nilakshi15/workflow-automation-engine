@@ -101,7 +101,7 @@
 
 <style>
   .run-panel {
-    margin: 0 28px 28px;
+    margin: 0;
     border: 1px solid var(--border-color);
     border-radius: 10px;
     padding: 16px 20px;

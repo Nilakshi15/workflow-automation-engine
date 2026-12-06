@@ -2,9 +2,9 @@
   import type { RunDetail } from "$lib/api";
   import {
     buildExecutionTimeline,
+    calculateDuration,
     getStatusIcon,
     getStatusLabel,
-    type TimelineItem,
   } from "$lib/timeline";
 
   type Props = {
@@ -21,16 +21,6 @@
   });
 
   const timelineItems = $derived(buildExecutionTimeline(run));
-
-  function calculateDuration(start: string | null, finish: string | null): string {
-    if (!start) return "-";
-    const startTime = new Date(start).getTime();
-    const finishTime = finish ? new Date(finish).getTime() : Date.now();
-    const diff = Math.max(0, finishTime - startTime);
-    if (diff < 1000) return `${diff}ms`;
-    if (diff < 60000) return `${(diff / 1000).toFixed(1)}s`;
-    return `${Math.floor(diff / 60000)}m ${Math.floor((diff % 60000) / 1000)}s`;
-  }
 </script>
 
 <div class="execution-timeline-container" role="region" aria-label="Workflow execution timeline">

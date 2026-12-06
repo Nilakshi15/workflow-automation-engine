@@ -21,6 +21,12 @@
   const isCompensated = $derived(stepStatus === "compensated" || attempts.some((a) => a.kind === "compensate"));
   const retryCount = $derived(attempts.filter((a) => a.kind === "execute").length);
   const latestError = $derived(attempts.slice().reverse().find((a) => a.error)?.error);
+  function handleKeyDown(e: KeyboardEvent) {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      editor?.selectNode(id);
+    }
+  }
 </script>
 
 <div
@@ -30,6 +36,7 @@
   data-execution-status={stepStatus}
   role="button"
   tabindex="0"
+  onkeydown={handleKeyDown}
   aria-label={`${nodeData.label || id}${stepStatus ? `, status: ${getStatusLabel(stepStatus)}` : ""}`}
 >
   {#if !isTrigger}
