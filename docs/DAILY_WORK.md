@@ -55,7 +55,9 @@ seeded data), Member 2 (API), Member 1 (Web UI), and Member 5
 | 2026-12-01 | `3e44252` | Bounded-concurrency recovery sweep (`RECOVERY_SWEEP_CONCURRENCY`, default 4) with stable result ordering |
 | 2026-12-01 | `c51399f` | Recovery sweep metrics (`recovery.sweep_metrics`: total / byOutcome / durationMs) logged for startup + periodic sweeps |
 | 2026-12-02 | `759716f` | Trace-events pagination (`limit`/`cursor`, max 500, `total` + `nextCursor`) on `GET /api/runs/:id/events` |
-| 2026-12-03 | _this commit_ | One-command demo rehearsal (`npm run demo`) for the Week 3 checkpoint |
+| 2026-12-03 | `34b8538` | One-command demo rehearsal (`npm run demo`) for the Week 3 checkpoint |
+| 2026-12-04 | `7b156a6` | E2E integration suite ported + wired into `npm test`; draft-save name sync fixed (memory + Mongo) with regression test |
+| 2026-12-06 | _this commit_ | CI now runs for PRs into `integration/**` (PR #14 gets a signal); BullMQ job retention so Redis does not grow forever |
 
 ## Backlog — Member 3 only (real work, in order)
 

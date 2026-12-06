@@ -43,7 +43,15 @@ async function start(): Promise<void> {
     repository,
     enqueueRun: async ({ runId, tenantId }) => {
       // jobId = runId makes a repeated enqueue of the same run a no-op.
-      await queue.add("run", { runId, tenantId }, { jobId: runId, attempts: 1 });
+      await queue.add("run", { runId, tenantId }, {
+        jobId: runId,
+        attempts: 1,
+        // Redis hygiene: MongoDB is the source of truth for runs, so
+        // finished jobs only need to linger briefly for debugging —
+        // without retention, completed job hashes accumulate forever.
+        removeOnComplete: { count: 1_000, age: 24 * 3_600 },
+        removeOnFail: { count: 5_000, age: 7 * 24 * 3_600 },
+      });
     },
   });
 

@@ -114,7 +114,7 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
     assertValidDraft(draft);
     const doc = this.workflows.get(this.key(tenantId, workflowId));
     if (!doc) return null;
-    doc.name = draft.name;
+    doc.name = draft.name; // renaming via draft save renames the workflow
     doc.draft = clone(draft);
     doc.updatedAt = new Date();
     return clone(doc);

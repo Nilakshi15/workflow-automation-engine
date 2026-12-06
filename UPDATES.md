@@ -5,6 +5,27 @@ first. Every pull request should add an entry here so teammates can see at a
 glance what landed without reading the full git history. For the formal
 roadmap see `docs/TEAM_PLAN.md`.
 
+## 2026-12-06 — CI covers integration branches; queue job retention
+
+- CI previously ran only on PRs targeting `main`/`dev`, so PR #14
+  (targeting `integration/week2-week3-audit`) would merge with no CI
+  signal. `pull_request` triggers now include `integration/**`.
+- Queue jobs now carry Redis retention (`removeOnComplete` 1k/24h,
+  `removeOnFail` 5k/7d): MongoDB is the source of truth, so finished
+  BullMQ job hashes no longer accumulate forever.
+
+## 2026-12-04 — E2E integration suite ported; draft rename sync fixed
+
+- Ported the end-to-end integration suite (`tests/e2e-integration.test.ts`,
+  from the audit branch) into this branch and wired it into the root
+  test command (`npm test` now also runs `test:e2e`): full lifecycle
+  over real HTTP + the real orchestrator (draft -> validate -> publish
+  -> run -> timeline/audit), retry, and compensation scenarios.
+- The port exposed a real gap here: saving a draft ignored a changed
+  workflow name. `updateDraft` now syncs `name` from the draft in both
+  repository implementations (as integrated on the audit branch),
+  with an API regression test. API suite 18; e2e 3/3.
+
 ## 2026-12-03 — One-command demo rehearsal
 
 - Added root `npm run demo`: builds the repo, then runs the demo,
