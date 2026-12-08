@@ -4,19 +4,11 @@ A multi-tenant workflow and saga engine. Users design workflows as directed acyc
 visual canvas, publish them as immutable versions, and run them in the background with retries,
 exponential backoff, and reverse-order compensation when a step fails.
 
-> **Project status:** this repository is the team's starter. Sections below marked **Implemented**
-> work today; sections marked **Planned** are the four-week MVP roadmap in
-> [`docs/TEAM_PLAN.md`](docs/TEAM_PLAN.md).
-
-> **Latest update (2026-11-13):** API + execution engine — workflow CRUD,
-> publish, run start/timeline/cancel endpoints (API Contract v1.1 §7 error
-> format, `X-Tenant-Id` dev tenant header, `Idempotency-Key` run creation)
-> on top of the worker DAG engine, which consumes run-level
-> `{ runId, tenantId }` jobs and walks the whole DAG
-> (topological order, condition branching, retries with persisted attempts,
-> cooperative cancellation, reverse-order compensation, idempotent resume),
-> following API Contract v1.1. Details in
-> [`docs/modules/worker.md`](docs/modules/worker.md) and [`UPDATES.md`](UPDATES.md).
+> **Project status (Week 1–3 consolidated, 2026-12-05):** Week 1, Week 2, and Week 3
+> features are implemented, integrated, and tested across web, API, worker, data, and shared
+> contracts. Full manager-ready progress reports, architecture docs, and API references live in
+> [`docs/README.md`](docs/README.md) and [`UPDATES.md`](UPDATES.md). Week 4 focus is live
+> Docker Compose end-to-end rehearsal and presentation prep (see [`docs/TEAM_PLAN.md`](docs/TEAM_PLAN.md)).
 
 ## What we have done now (2026-11-12)
 
@@ -32,7 +24,7 @@ PRs #1 and #2 and merged into `dev`:
   `compensate()` stubs for saga undo.
 - Bounded exponential backoff (`backoff.ts`: 1s -> 2s, capped at 30s)
   wired into the worker's retry logging.
-- Design notes in [`docs/modules/worker.md`](docs/modules/worker.md).
+- Design notes in [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md).
 
 **Data & tenancy — `packages/data` (`@workflow/data`)**
 - Zod document schemas and types for organizations, memberships,
@@ -43,7 +35,7 @@ PRs #1 and #2 and merged into `dev`:
   attempts are keyed by `runId + stepId + attempt`.
 - In-memory implementation (tests, Docker-free development) and a MongoDB
   implementation with tenant-first and unique indexes
-  (`ensureIndexes`). Data model in [`docs/modules/data.md`](docs/modules/data.md).
+  (`ensureIndexes`). Data model in [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md).
 
 **Verification:** `npm run build` passes for every workspace, `npm test`
 passes 35/35 (data 10, shared 5, API 4, worker 16), and `npm run check`
@@ -68,16 +60,6 @@ passes 35/35 (data 10, shared 5, API 4, worker 16), and `npm run check`
 (replacing the `X-Tenant-Id` dev stand-in, D4), frontend run/publish UI,
 and live-Mongo/Redis integration tests under Docker Compose.
 
-## Documentation
-
-Full docs live in [`docs/`](docs/ARCHITECTURE.md) — start with
-`docs/ARCHITECTURE.md` (map), `docs/SETUP.md` (running), `docs/TECHNICAL.md`
-(conventions), `docs/FAQ.md`, and per-owner files in `docs/modules/`.
-A searchable docs website with an AI chatbot (algorithm mode with no API
-key, plus Gemini/Ollama/LM Studio options) is in `docs-site/` and
-publishes via GitHub Pages (`node scripts/build-docs-index.mjs` rebuilds
-its index).
-
 ## Problem statement
 
 Business processes such as order fulfilment span several systems: reserve stock, charge a payment,
@@ -99,22 +81,17 @@ This project makes the process explicit and recoverable:
 |---|---|
 | Visual workflow canvas: add steps from a palette, drag, connect, delete | Implemented |
 | Step palette with search (Trigger, HTTP request, Condition, Wait, Custom task) | Implemented |
+| Per-step NodeInspector, condition branch routing, client validation & node highlighting | Implemented |
 | Graph validation: duplicate IDs, dangling edges, cycle detection (`POST /api/workflows/validate`) | Implemented |
 | Shared graph contract (Zod schemas and types) used by web, API, and worker | Implemented |
-| Worker process consuming a BullMQ queue through a registered-handler registry | Implemented |
-| Handlers for all step kinds (trigger, wait, HTTP mock, condition, custom task) with failure injection | Implemented |
-| Run/step state machines guarding every status transition (`apps/worker/src/state.ts`) | Implemented |
-| Retry policy: bounded exponential backoff, 1s -> 2s capped at 30s (`apps/worker/src/backoff.ts`) | Implemented |
-| Health endpoints (`/health/live`, `/health/ready`) | Implemented |
+| Draft saving, immutable published versions, and version read endpoints | Implemented |
+| Organization/tenant model, membership verification (`AUTH_MODE=dev`), and cross-tenant `404` isolation | Implemented |
+| Workflow/run API: CRUD, publish, idempotent run start (202/200/409), history, timeline, paginated trace events, cancel | Implemented |
+| Worker execution engine: DAG traversal, branching, retry/backoff, HTTP timeout, reverse-order compensation | Implemented |
+| Resilience & observability: bounded-concurrency recovery sweep, metrics, run deadline, heartbeat, graceful shutdown, JSON logs | Implemented |
+| Run history filters, live 2s polling timeline UI, and cancellation confirmation modal | Implemented |
 | MongoDB and Redis via Docker Compose (single-node replica set) | Implemented |
-| MongoDB data model and tenant-isolation design ([`docs/modules/data.md`](docs/modules/data.md)) | Implemented (`@workflow/data`) |
-| Tenant-scoped repository: draft save, immutable publish, idempotent runs and attempts | Implemented (`@workflow/data`; API wiring Week 2) |
-| Draft saving and immutable published versions | Repository implemented; API routes planned (Week 2) |
-| Organization/tenant model with tenant-scoped queries | Repository implemented; auth/middleware planned (Weeks 1-2) |
-| Worker execution engine: DAG traversal, branching, persisted attempts/step state, resume | Implemented |
-| Workflow/run API: CRUD, publish, idempotent run start (202), timeline, cancel request | Implemented |
-| Compensation execution and idempotent step-attempt persistence | Implemented (worker) |
-| Run filters, cancellation, structured logs, worker-restart recovery | Planned (Week 4) |
+| Live Docker Compose rehearsal, JWT auth replacement, and real external step integrations | Week 4 / Post-MVP |
 
 ## Technology stack
 
@@ -162,27 +139,26 @@ Design rules:
 ```text
 workflow-automation-engine/
 ├── apps/
-│   ├── web/                    # SvelteKit frontend
-│   │   ├── src/routes/         #   pages, layout, and the /api/* forwarding route
-│   │   ├── src/lib/components/ #   TopBar, PageHeading, StepPalette, CanvasPanel, Toast
-│   │   ├── src/lib/            #   editor state, API client, step catalog, sample graph
-│   │   └── src/app.css         #   design system styles + Tailwind
-│   ├── api/                    # Express REST API
-│   │   └── src/                #   app.ts, server.ts, config.ts, workflows/routes.ts
-│   └── worker/                 # BullMQ worker and step-handler registry
-│       └── src/                #   main.ts, handlers.ts, state.ts, backoff.ts (+ tests)
+│   ├── web/                    # SvelteKit 2 + Svelte 5 frontend
+│   │   ├── src/routes/         #   /, /workflows, /workflows/[id], /runs, /runs/[id], /api/* proxy
+│   │   ├── src/lib/components/ #   TopBar, Sidebar, PageHeading, StepPalette, CanvasPanel,
+│   │   │                       #   WorkflowStepNode, NodeInspector, ValidationPanel, RunPanel,
+│   │   │                       #   ExecutionTimeline, Toast
+│   │   ├── src/lib/            #   editor.svelte.ts, api.ts, run-status.ts, timeline.ts, validation.ts, steps.ts, sample.ts
+│   │   └── test/               #   editor, lifecycle, validation, execution tests
+│   ├── api/                    # Express 5 REST API
+│   │   └── src/                #   app.ts, server.ts, config.ts, http.ts, workflows/routes.ts (+ tests)
+│   └── worker/                 # BullMQ worker and DAG saga engine
+│       └── src/                #   main.ts, orchestrator.ts, recovery.ts, handlers.ts, state.ts, backoff.ts, logger.ts (+ tests)
 ├── packages/
-│   ├── shared/                 # Graph schemas, types, validation (@workflow/shared)
-│   ├── data/                   # Tenant-scoped persistence: schemas, indexes, repository (@workflow/data)
-│   └── config/                 # tsconfig base, environment loading (@workflow/config)
-├── docs/
-│   ├── ARCHITECTURE.md         # System map + links to module docs
-│   ├── SETUP.md                # Install, env, running the stack
-│   ├── TECHNICAL.md            # Shared conventions (contract, statuses, errors)
-│   ├── FAQ.md                  # Common questions (also powers the docs chatbot)
-│   ├── TEAM_PLAN.md            # Team plan, roadmap, and collaboration workflow
-│   └── modules/                # Per-owner docs: shared, worker, data, api, web
-├── docker-compose.yml          # MongoDB (replica set), Redis
+│   ├── shared/                 # Graph schemas, types, validation, topologicalOrder (@workflow/shared)
+│   ├── data/                   # Tenant-scoped persistence: schemas, indexes, memory/Mongo repositories (@workflow/data)
+│   └── config/                 # tsconfig base, Zod environment loading (@workflow/config)
+├── tests/
+│   └── e2e-integration.test.ts # End-to-end HTTP + orchestrator integration tests
+├── docs/                       # Manager-ready reports, architecture, module docs, API contract
+├── docs-site/                  # Static indocs search/chat portal
+├── docker-compose.yml          # MongoDB 8 (replica set rs0), Redis 7
 ├── .env.example
 ├── CONTRIBUTING.md
 ├── UPDATES.md                  # Running log of changes, newest first
@@ -200,7 +176,7 @@ workflow-automation-engine/
 ## Installation and setup
 
 ```bash
-git clone https://github.com/<your-org>/workflow-automation-engine.git
+git clone https://github.com/Nilakshi15/workflow-automation-engine.git
 cd workflow-automation-engine
 
 cp .env.example .env          # PowerShell: Copy-Item .env.example .env
@@ -222,12 +198,17 @@ All services read the repository-root `.env` file. Never commit `.env`.
 | `MONGODB_URI` | `mongodb://localhost:27017/workflow_engine?replicaSet=rs0` | api, worker | MongoDB connection string |
 | `REDIS_URL` | `redis://localhost:6379` | api, worker | Redis connection string |
 | `WORKER_CONCURRENCY` | `4` | worker | Jobs processed in parallel |
-| `WORKFLOW_QUEUE_NAME` | `workflow-runs` | worker | BullMQ queue name |
+| `WORKFLOW_QUEUE_NAME` | `workflow-runs` | api, worker | BullMQ queue name |
+| `RECOVERY_SWEEP_INTERVAL_MS` | `60000` | worker | Periodic stale-run recovery sweep interval |
+| `RUN_DEADLINE_MS` | `600000` | worker | Max wall-clock duration per run before compensation |
+| `RECOVERY_SWEEP_CONCURRENCY` | `4` | worker | Parallel lanes in stale-run recovery sweep |
+| `AUTH_MODE` | `dev` | api | `dev` checks membership (`demo-tenant`/`demo-user`); `header` trusts `X-Tenant-Id` |
 | `API_URL` | `http://localhost:4000` | web | Where the web server forwards `/api/*` |
-| `JWT_SECRET` | placeholder | reserved | Reserved for authentication work |
+| `JWT_SECRET` | placeholder | reserved | Reserved for future JWT authentication |
 
-The API and worker currently validate `MONGODB_URI` and `REDIS_URL` but do not open a MongoDB
-connection yet; persistence arrives with the Week 1-2 data work.
+The API and worker connect to MongoDB via `@workflow/data` (calling `ensureIndexes` on startup).
+When MongoDB is unavailable during local API development, `apps/api/src/server.ts` logs a warning
+and falls back to `InMemoryWorkflowRepository`.
 
 ## Running the project
 
@@ -263,34 +244,39 @@ If you change a type or schema in `packages/shared`, rebuild it so the API and w
 
 ```bash
 npm run check         # svelte-check (type-checks the SvelteKit app)
-npm test              # shared graph validation, API endpoint, and worker handler tests
+npm test              # all workspace unit tests + E2E integration tests
+npm run test:e2e      # end-to-end HTTP + orchestrator integration tests
+npm run demo          # builds & runs Week 3 demo, recovery, and orchestrator suites
 npm run build         # compiles every workspace
 ```
 
 ## Using the application
 
-1. Open http://localhost:5173. The studio loads a sample **Order fulfillment** workflow
-   (Order received → Reserve inventory → Charge payment → Create shipment).
-2. **Add steps:** click a step in the left palette (use the search box to filter). New steps appear on
-   the canvas.
-3. **Move steps:** drag nodes. Pan and zoom with the canvas, the controls, or the minimap.
-4. **Connect steps:** drag from a step's right-hand handle to another step's left-hand handle. The
-   connection defines the order in which steps run.
-5. **Delete:** select a node or connection and press `Backspace` or `Delete`.
-6. **Validate:** click **Validate workflow**. The graph is checked by the API, which reports duplicate
-   IDs, connections to missing steps, and cycles. A valid graph shows "Workflow is valid"; an invalid
-   one explains what to fix.
-
-Saving drafts, publishing versions, starting runs, and the run timeline are on the roadmap (see
-[`docs/TEAM_PLAN.md`](docs/TEAM_PLAN.md)).
+1. Open http://localhost:5173. The dashboard summarizes workflows and recent executions; open `/workflows`
+   or `/workflows/new` to edit a workflow in the studio.
+2. **Add & configure steps:** add steps from the left palette, drag nodes, connect handles (including
+   condition `true`/`false` branches), and configure properties or failure-injection flags in `NodeInspector`.
+3. **Validate, save & publish:** validate the DAG (`POST /api/workflows/validate`), save the draft (`PUT`),
+   and publish an immutable version (`POST /publish`).
+4. **Run & monitor:** start a run (`Idempotency-Key` per click) and watch live 2-second updates in `RunPanel`,
+   `/runs` (filtered by status or workflow), or `/runs/[id]` (`ExecutionTimeline` with retries and compensation).
 
 ### API
 
+Full endpoint reference: [`docs/API/api-contract.md`](docs/API/api-contract.md).
+
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/health/live` | Liveness |
-| `GET` | `/health/ready` | Readiness |
+| `GET` | `/health/live`, `/health/ready` | Liveness and store-backed readiness probes |
 | `POST` | `/api/workflows/validate` | Validate a workflow graph |
+| `POST` / `GET` | `/api/workflows` | Create draft / list workflows |
+| `GET` / `PUT` | `/api/workflows/:id` | Read / update draft workflow |
+| `POST` | `/api/workflows/:id/publish` | Validate and publish an immutable version |
+| `GET` | `/api/workflows/:id/versions`, `/:version` | List / read immutable published versions |
+| `POST` | `/api/workflows/:id/runs` | Start a run (`Idempotency-Key` required) |
+| `GET` | `/api/runs`, `/api/runs/:id` | Run history (filtered/paginated) and step timeline |
+| `GET` | `/api/runs/:id/events` | Paginated audit trace events |
+| `POST` | `/api/runs/:id/cancel` | Request cooperative cancellation |
 
 Example:
 
@@ -306,13 +292,12 @@ Responses: `200` valid, `422` graph issues (`duplicate_node_id`, `duplicate_edge
 
 ## Team contributions
 
-| Member | Role | Owns |
-|---|---|---|
-| Member 1 | Frontend | SvelteKit app, workflow canvas, validation feedback, run timeline UI |
-| Member 2 | Backend API | Express API, request contracts, workflow lifecycle, run start/cancel |
-| Member 3 | Orchestration | Worker, BullMQ queue, saga state machine, retry/backoff, compensation |
-| Member 4 | Data and tenancy | MongoDB schemas, indexes, tenant membership and isolation, audit events |
-| Member 5 | Integration and delivery | Monorepo, Docker Compose, shared contracts, CI, end-to-end tests, docs |
+| Member | Name | Role | Progress Report |
+|---|---|---|---|
+| Member 1 | Nilakshi Patil | Frontend & Team Leader | [`docs/member-progress/member-1-frontend.md`](docs/member-progress/member-1-frontend.md) |
+| Member 2 | Moulya | Backend API | [`docs/member-progress/member-2-backend-api.md`](docs/member-progress/member-2-backend-api.md) |
+| Member 3 | Ruthvik | Orchestration & Worker | [`docs/member-progress/member-3-orchestration-worker.md`](docs/member-progress/member-3-orchestration-worker.md) |
+| Member 4 | Shriyash (see report note) | Data and tenancy | [`docs/member-progress/member-4-data-tenancy.md`](docs/member-progress/member-4-data-tenancy.md) |
+| Member 5 | Priya | Integration and delivery | [`docs/member-progress/member-5-integration-delivery.md`](docs/member-progress/member-5-integration-delivery.md) |
 
-Responsibilities, weekly milestones, and the collaboration workflow are in
-[`docs/TEAM_PLAN.md`](docs/TEAM_PLAN.md). Contribution rules are in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Full documentation index: [`docs/README.md`](docs/README.md). Roadmap: [`docs/TEAM_PLAN.md`](docs/TEAM_PLAN.md). Contribution rules: [`CONTRIBUTING.md`](CONTRIBUTING.md).

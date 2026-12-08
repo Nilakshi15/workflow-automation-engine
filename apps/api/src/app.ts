@@ -1,5 +1,6 @@
-import express from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
 import { InMemoryWorkflowRepository } from "@workflow/data";
+import { sendError } from "./http.js";
 import { createRunsRouter, createWorkflowRouter, type ApiDependencies } from "./workflows/routes.js";
 
 /**
@@ -28,9 +29,33 @@ export function createApp(deps?: Partial<ApiDependencies>) {
     response.status(200).json({ status: "ok" });
   });
 
-  app.get("/health/ready", (_request, response) => {
-    // Readiness will include MongoDB and Redis checks once those connections are added.
-    response.status(200).json({ status: "ready" });
+  app.get("/health/ready", async (_request, response) => {
+    // Real readiness: the API is ready only when its source of truth
+    // (the workflow repository / MongoDB) answers a ping. Liveness
+    // above stays unconditional so orchestrators can restart us.
+    const storeOk = await dependencies.repository.ping().catch(() => false);
+    if (storeOk) {
+      response.status(200).json({ status: "ready", checks: { store: "ok" } });
+    } else {
+      response.status(503).json({ status: "not_ready", checks: { store: "unreachable" } });
+    }
+  });
+
+  app.use((_request, response) => {
+    sendError(response, 404, "not_found", "API route not found.");
+  });
+
+  app.use((error: unknown, _request: Request, response: Response, _next: NextFunction) => {
+    if (
+      error instanceof SyntaxError &&
+      "status" in error &&
+      (error as { status?: number }).status === 400
+    ) {
+      sendError(response, 400, "invalid_request", "Malformed JSON request body.");
+      return;
+    }
+    console.error(`Unhandled API error: ${error instanceof Error ? error.message : String(error)}`);
+    sendError(response, 500, "internal_error", "An unexpected internal error occurred.");
   });
 
   return app;

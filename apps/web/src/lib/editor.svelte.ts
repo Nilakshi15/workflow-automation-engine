@@ -14,15 +14,26 @@ import {
   getWorkflow,
   publishWorkflow,
   startWorkflowRun,
-  TERMINAL_RUN_STATUSES,
   updateWorkflow,
   validateWorkflow,
+  cancelRun,
+  ApiError,
+  TERMINAL_RUN_STATUSES,
   type RunDetail,
+  type StepExecutionDetail,
   type ValidationResult,
   type WorkflowDetail,
 } from "./api";
 import { horizontal, sampleEdges, sampleNodes, type StepNodeData, type WorkflowEdgeData } from "./sample";
 import { getDefaultConfig, type StepDefinition } from "./steps";
+import { validateWorkflowClient, type ClientValidationResult } from "./validation";
+
+export type FlowConnection = Connection | {
+  source: string | null;
+  target: string | null;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
+};
 
 /** Reactive state for the visual workflow editor. */
 export class WorkflowEditor {
@@ -38,11 +49,47 @@ export class WorkflowEditor {
   selectedEdgeId = $state<string | null>(null);
 
   validation = $state<ValidationResult | null>(null);
+  clientValidation = $state<ClientValidationResult | null>(null);
   busy = $state(false);
   saveStatus = $state<"saved" | "unsaved" | "saving" | "error">("saved");
   errorMessage = $state<string | null>(null);
 
-  /** Server-side workflow id alias for HEAD compatibility */
+  /** Latest run detail, polled every 2s until terminal (API contract Section 8). */
+  run = $state<RunDetail | null>(null);
+  activeRunId = $state<string | null>(null);
+  lastIdempotencyKey = $state<string | null>(null);
+  isPolling = $state(false);
+
+  private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private pollInFlight = false;
+  private pollSequence = 0;
+  private visibilityHandler: (() => void) | null = null;
+  private mutationCounter = 0;
+
+  /**
+   * Execution state mapping keyed by step nodeId.
+   * Completely decoupled from editable workflow graph state to avoid mutating
+   * node configuration, positions, or saved workflow data.
+   */
+  get stepExecutionMap(): Map<string, StepExecutionDetail> {
+    const map = new Map<string, StepExecutionDetail>();
+    if (this.run?.steps) {
+      for (const step of this.run.steps) {
+        map.set(step.nodeId, step);
+      }
+    }
+    return map;
+  }
+
+  getStepExecution(nodeId: string): StepExecutionDetail | undefined {
+    return this.stepExecutionMap.get(nodeId);
+  }
+
+  getStepStatus(nodeId: string): StepExecutionDetail["status"] | undefined {
+    return this.stepExecutionMap.get(nodeId)?.status;
+  }
+
+  // Compatibility getters/setters for workflowId and actionError
   get workflowId(): string | null {
     return this.id;
   }
@@ -50,10 +97,12 @@ export class WorkflowEditor {
     this.id = val;
   }
 
-  /** Latest run detail, polled until terminal (HEAD compatibility) */
-  run = $state<RunDetail | null>(null);
-  actionError = $state<string | null>(null);
-  private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  get actionError(): string | null {
+    return this.errorMessage;
+  }
+  set actionError(val: string | null) {
+    this.errorMessage = val;
+  }
 
   // Derived properties
   get selectedNode(): Node<StepNodeData> | null {
@@ -76,6 +125,7 @@ export class WorkflowEditor {
 
   /** Initialize or load an existing workflow */
   loadWorkflow(workflow: WorkflowDetail) {
+    this.stopPolling();
     this.id = workflow.id;
     this.name = workflow.name;
     this.status = workflow.status;
@@ -109,10 +159,15 @@ export class WorkflowEditor {
     this.selectedEdgeId = null;
     this.saveStatus = "saved";
     this.errorMessage = null;
+    this.run = null;
+    this.activeRunId = null;
+    this.lastIdempotencyKey = null;
+    this.mutationCounter++;
   }
 
   /** Reset editor for creating a new workflow */
   resetNewWorkflow(initialName = "Untitled Workflow") {
+    this.stopPolling();
     this.id = null;
     this.name = initialName;
     this.status = "draft";
@@ -124,6 +179,10 @@ export class WorkflowEditor {
     this.clearValidation();
     this.saveStatus = "unsaved";
     this.errorMessage = null;
+    this.run = null;
+    this.activeRunId = null;
+    this.lastIdempotencyKey = null;
+    this.mutationCounter++;
   }
 
   /** Add a new node to the canvas */
@@ -171,24 +230,52 @@ export class WorkflowEditor {
     this.markDirty();
   }
 
-  /** Connect two nodes */
-  connectNodes(connection: Connection) {
-    if (!connection.source || !connection.target || connection.source === connection.target) {
-      return;
+  /** Connect two nodes with graph contract validation */
+  connectNodes(connection: FlowConnection): boolean {
+    if (!connection.source || !connection.target) {
+      return false;
     }
 
-    const id = `e-${connection.source}-${connection.target}`;
-    if (this.edges.some((e) => e.id === id || (e.source === connection.source && e.target === connection.target))) {
-      return;
+    if (connection.source === connection.target) {
+      this.errorMessage = "A step cannot connect to itself (self-loops are not allowed).";
+      return false;
     }
 
     const sourceNode = this.nodes.find((n) => n.id === connection.source);
-    const isCondition = sourceNode?.data.kind === "condition";
+    const targetNode = this.nodes.find((n) => n.id === connection.target);
+
+    if (!sourceNode || !targetNode) {
+      this.errorMessage = "Cannot connect steps: source or target step not found.";
+      return false;
+    }
+
+    if (targetNode.data.kind === "trigger") {
+      this.errorMessage = "Trigger steps are entry points and cannot receive incoming connections.";
+      return false;
+    }
+
+    const id = `e-${connection.source}-${connection.target}`;
+    if (
+      this.edges.some(
+        (e) => e.id === id || (e.source === connection.source && e.target === connection.target),
+      )
+    ) {
+      this.errorMessage = `A connection already exists between '${sourceNode.data.label}' and '${targetNode.data.label}'.`;
+      return false;
+    }
+
+    const isCondition = sourceNode.data.kind === "condition";
     const existingFromSource = this.edges.filter((e) => e.source === connection.source);
 
     let branch: "true" | "false" | undefined;
     if (isCondition) {
       const hasTrue = existingFromSource.some((e) => e.data?.branch === "true");
+      const hasFalse = existingFromSource.some((e) => e.data?.branch === "false");
+
+      if (hasTrue && hasFalse) {
+        this.errorMessage = `Condition step '${sourceNode.data.label}' already has both true and false branches.`;
+        return false;
+      }
       branch = hasTrue ? "false" : "true";
     }
 
@@ -202,7 +289,38 @@ export class WorkflowEditor {
     };
 
     this.edges = [...this.edges, newEdge];
+    this.errorMessage = null;
     this.markDirty();
+    return true;
+  }
+
+  /** Reconnect an existing edge to a new source or target handle */
+  reconnectEdge(oldEdge: Edge<WorkflowEdgeData>, newConnection: FlowConnection): boolean {
+    if (!newConnection.source || !newConnection.target) {
+      return false;
+    }
+
+    if (newConnection.source === newConnection.target) {
+      this.errorMessage = "A step cannot connect to itself.";
+      return false;
+    }
+
+    const targetNode = this.nodes.find((n) => n.id === newConnection.target);
+    if (targetNode?.data.kind === "trigger") {
+      this.errorMessage = "Trigger steps cannot receive incoming connections.";
+      return false;
+    }
+
+    // Check if new target would duplicate an existing connection (excluding oldEdge)
+    const otherEdges = this.edges.filter((e) => e.id !== oldEdge.id);
+    if (otherEdges.some((e) => e.source === newConnection.source && e.target === newConnection.target)) {
+      this.errorMessage = "Connection already exists between these steps.";
+      return false;
+    }
+
+    // Remove old edge and add new connection
+    this.edges = otherEdges;
+    return this.connectNodes(newConnection);
   }
 
   /** Select a node */
@@ -303,23 +421,48 @@ export class WorkflowEditor {
   }
 
   markDirty() {
+    this.mutationCounter++;
     this.saveStatus = "unsaved";
     this.clearValidation();
   }
 
   clearValidation() {
     this.validation = null;
+    this.clientValidation = null;
     this.errorMessage = null;
-    this.actionError = null;
     this.nodes = this.nodes.map((node) => ({
       ...node,
-      class: undefined,
       data: {
         ...node.data,
         hasError: false,
         errorMessage: undefined,
       },
     }));
+  }
+
+  /** Run client-side graph and config validation */
+  validateClient(isPublish = false): ClientValidationResult {
+    const draft = this.toDraft();
+    const result = validateWorkflowClient(draft, { isPublish });
+    this.clientValidation = result;
+
+    const errorNodeMap = new Map<string, string>();
+    for (const issue of result.issues) {
+      if (issue.nodeId && !errorNodeMap.has(issue.nodeId)) {
+        errorNodeMap.set(issue.nodeId, issue.message);
+      }
+    }
+
+    this.nodes = this.nodes.map((node) => ({
+      ...node,
+      data: {
+        ...node.data,
+        hasError: errorNodeMap.has(node.id),
+        errorMessage: errorNodeMap.get(node.id),
+      },
+    }));
+
+    return result;
   }
 
   /** Convert canvas state into backend WorkflowDefinition format */
@@ -350,11 +493,20 @@ export class WorkflowEditor {
     return this.toDefinition();
   }
 
-  /** Validate graph using the backend endpoint */
+  /** Validate graph using client validation + authoritative backend endpoint */
   async validate(): Promise<boolean> {
     this.busy = true;
-    this.clearValidation();
+    this.errorMessage = null;
 
+    // 1. Instant client-side validation
+    const clientResult = this.validateClient(false);
+    if (clientResult.hasErrors) {
+      this.busy = false;
+      this.errorMessage = clientResult.errors[0].message;
+      return false;
+    }
+
+    // 2. Authoritative backend validation
     try {
       const def = this.toDefinition();
       const res = await validateWorkflow(def);
@@ -371,7 +523,6 @@ export class WorkflowEditor {
 
         this.nodes = this.nodes.map((node) => ({
           ...node,
-          class: errorNodes.has(node.id) ? "node-has-error" : undefined,
           data: {
             ...node.data,
             hasError: errorNodes.has(node.id),
@@ -382,7 +533,33 @@ export class WorkflowEditor {
 
       return res.valid;
     } catch (err) {
-      this.reportError(err);
+      if (err instanceof ApiError && err.errors && err.errors.length > 0) {
+        this.validation = {
+          valid: false,
+          issues: err.errors.map((e) => ({
+            code: (e.code as any) ?? "invalid_workflow_graph",
+            message: e.message,
+            nodeId: e.nodeId,
+            edgeId: e.edgeId,
+          })),
+        };
+        const errorNodes = new Set(err.errors.map((i) => i.nodeId).filter(Boolean));
+        const issueByNode = new Map<string, string>();
+        for (const issue of err.errors) {
+          if (issue.nodeId && !issueByNode.has(issue.nodeId)) {
+            issueByNode.set(issue.nodeId, issue.message);
+          }
+        }
+        this.nodes = this.nodes.map((node) => ({
+          ...node,
+          data: {
+            ...node.data,
+            hasError: errorNodes.has(node.id),
+            errorMessage: issueByNode.get(node.id),
+          },
+        }));
+      }
+      this.errorMessage = err instanceof Error ? err.message : "Validation error.";
       return false;
     } finally {
       this.busy = false;
@@ -391,9 +568,12 @@ export class WorkflowEditor {
 
   /** Save current state as draft to backend */
   async saveDraft(): Promise<boolean> {
+    if (this.busy && this.saveStatus === "saving") return false;
     this.busy = true;
     this.saveStatus = "saving";
     this.errorMessage = null;
+
+    const currentSeq = this.mutationCounter;
 
     try {
       const draft = this.toDraft();
@@ -408,107 +588,304 @@ export class WorkflowEditor {
 
       this.status = workflow.status;
       this.latestVersion = workflow.latestVersion;
-      this.saveStatus = "saved";
+
+      // Only mark as cleanly saved if no edits occurred while the request was in-flight
+      if (this.mutationCounter === currentSeq) {
+        this.saveStatus = "saved";
+      }
       return true;
     } catch (err) {
       this.saveStatus = "error";
-      this.reportError(err);
+      this.errorMessage = err instanceof Error ? err.message : "Failed to save draft.";
       return false;
     } finally {
       this.busy = false;
     }
   }
 
-  /** HEAD compatibility alias */
-  save() {
-    return this.saveDraft();
-  }
-
-  /** Publish an immutable version */
+  /** Publish an immutable version with client and authoritative backend validation */
   async publish(): Promise<{ versionNumber: number } | null> {
+    if (this.busy) return null;
     this.busy = true;
     this.errorMessage = null;
 
     try {
-      // 1. Ensure draft is saved first
+      // 1. Client-side validation: must have valid DAG, trigger, required configs
+      const clientCheck = this.validateClient(true);
+      if (!clientCheck.valid) {
+        this.errorMessage = clientCheck.errors[0]?.message ?? "Workflow validation failed. Please fix errors before publishing.";
+        return null;
+      }
+
+      // 2. Ensure draft is saved first (contract 4.6)
       const saved = await this.saveDraft();
       if (!saved || !this.id) {
         return null;
       }
 
-      // 2. Publish version
+      // 3. Publish version via backend endpoint
       const result = await publishWorkflow(this.id);
       this.status = result.workflow.status;
       this.latestVersion = result.version.versionNumber;
       this.saveStatus = "saved";
+      this.clearValidation();
       return { versionNumber: result.version.versionNumber };
     } catch (err) {
-      this.reportError(err);
+      if (err instanceof ApiError && err.status === 422 && err.errors.length > 0) {
+        this.validation = {
+          valid: false,
+          issues: err.errors.map((e) => ({
+            code: (e.code as any) ?? "invalid_workflow_graph",
+            message: e.message,
+            nodeId: e.nodeId,
+            edgeId: e.edgeId,
+          })),
+        };
+        const errorNodes = new Set(err.errors.map((i) => i.nodeId).filter(Boolean));
+        const issueByNode = new Map<string, string>();
+        for (const issue of err.errors) {
+          if (issue.nodeId && !issueByNode.has(issue.nodeId)) {
+            issueByNode.set(issue.nodeId, issue.message);
+          }
+        }
+        this.nodes = this.nodes.map((node) => ({
+          ...node,
+          data: {
+            ...node.data,
+            hasError: errorNodes.has(node.id),
+            errorMessage: issueByNode.get(node.id),
+          },
+        }));
+      }
+      this.errorMessage = err instanceof Error ? err.message : "Failed to publish workflow.";
       return null;
     } finally {
       this.busy = false;
     }
   }
 
-  /** Start a run for the current published workflow */
-  async runWorkflow(versionNumber?: number): Promise<string | null> {
-    if (!this.id) {
-      this.reportError(new Error("Please save and publish the workflow before running."));
+  /**
+   * Start a run for the current published workflow and monitor its execution.
+   * Requirements (Week 3 Section 3):
+   * - Start runs only from published workflows.
+   * - Use actual published workflow version.
+   * - Include required Idempotency-Key header.
+   * - Reuse the same key when retrying the same logical request.
+   * - Generate a new unique key for separate requests.
+   * - Prevent accidental double submissions while request is in progress.
+   */
+  async startWorkflowRun(
+    options: { versionNumber?: number; idempotencyKey?: string; isRetry?: boolean } | number = {},
+  ): Promise<string | null> {
+    if (this.busy) return null;
+
+    const opts = typeof options === "number" ? { versionNumber: options } : options;
+
+    if (this.latestVersion === null || this.latestVersion === 0) {
+      this.errorMessage = "Workflow must be published before starting a run.";
       return null;
     }
 
-    if (this.status !== "published" && !this.latestVersion) {
-      this.reportError(new Error("Workflow must be published before it can be executed."));
+    if (!this.id) {
+      this.errorMessage = "Please save and publish the workflow before running.";
       return null;
     }
 
     this.busy = true;
     this.errorMessage = null;
 
+    // Idempotency: Reuse stable key on retry of the same logical request, generate new key otherwise
+    let idempotencyKey: string;
+    if (opts.idempotencyKey) {
+      idempotencyKey = opts.idempotencyKey;
+    } else if (opts.isRetry && this.lastIdempotencyKey) {
+      idempotencyKey = this.lastIdempotencyKey;
+    } else {
+      idempotencyKey = crypto.randomUUID();
+    }
+    this.lastIdempotencyKey = idempotencyKey;
+
     try {
+      const versionNumber = opts.versionNumber ?? this.latestVersion;
       const runSummary = await startWorkflowRun(this.id, {
-        versionNumber: versionNumber ?? (this.latestVersion || undefined),
+        versionNumber,
+        idempotencyKey,
       });
 
-      // Populate run detail for inline RunPanel
+      this.activeRunId = runSummary.id;
+
+      // Fetch full initial run details and schedule polling
       try {
         this.run = await getRun(runSummary.id);
-        this.schedulePoll();
       } catch {
-        // If immediate detail fetch fails, polling or navigation will handle it
+        this.run = {
+          ...runSummary,
+          error: null,
+          steps: [],
+        };
       }
 
+      this.startPolling();
       return runSummary.id;
     } catch (err) {
-      this.reportError(err);
+      this.errorMessage = err instanceof Error ? err.message : "Failed to start workflow run.";
       return null;
     } finally {
       this.busy = false;
     }
   }
 
-  /** HEAD compatibility alias */
-  async startWorkflowRun(versionNumber?: number): Promise<void> {
-    await this.runWorkflow(versionNumber);
+  /** Retries the last logical run request using the preserved idempotency key */
+  async retryLastRun(): Promise<string | null> {
+    if (!this.lastIdempotencyKey) {
+      return this.startWorkflowRun();
+    }
+    return this.startWorkflowRun({ isRetry: true, idempotencyKey: this.lastIdempotencyKey });
   }
 
-  private schedulePoll() {
-    if (this.pollTimer) clearTimeout(this.pollTimer);
-    if (!this.run || TERMINAL_RUN_STATUSES.has(this.run.status as never)) return;
+  /** Alias for startWorkflowRun to preserve caller compatibility */
+  async runWorkflow(versionNumber?: number): Promise<string | null> {
+    return this.startWorkflowRun(versionNumber !== undefined ? { versionNumber } : {});
+  }
+
+  /**
+   * Start live execution updates via 2-second periodic polling (contract Section 8).
+   * Implements no overlapping requests, stale response protection, inactive page handling,
+   * and terminal-state detection.
+   */
+  startPolling() {
+    this.stopPolling();
+    if (!this.run || TERMINAL_RUN_STATUSES.has(this.run.status)) return;
+
+    this.isPolling = true;
+    this.setupVisibilityListener();
+    this.scheduleNextPoll();
+  }
+
+  private scheduleNextPoll() {
+    if (this.pollTimer) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
+
+    if (!this.run || TERMINAL_RUN_STATUSES.has(this.run.status)) {
+      this.stopPolling();
+      return;
+    }
+
     this.pollTimer = setTimeout(async () => {
-      try {
-        if (this.run) this.run = await getRun(this.run.id);
-      } catch (err) {
-        this.reportError(err);
+      // Inactive-page handling: pause polling cycle when tab is hidden
+      if (typeof document !== "undefined" && document.hidden) {
+        this.scheduleNextPoll();
         return;
       }
-      this.schedulePoll();
+
+      // No overlapping requests
+      if (this.pollInFlight) {
+        this.scheduleNextPoll();
+        return;
+      }
+
+      this.pollInFlight = true;
+      const currentSeq = ++this.pollSequence;
+
+      try {
+        if (this.run) {
+          const updated = await getRun(this.run.id);
+          // Stale-response protection: discard if an out-of-order earlier poll or newer request intervened
+          if (currentSeq >= this.pollSequence && this.run && this.run.id === updated.id) {
+            this.run = updated;
+            if (TERMINAL_RUN_STATUSES.has(updated.status)) {
+              this.stopPolling();
+              return;
+            }
+          }
+        }
+      } catch {
+        // Temporary network failure: retain run state, do not overwrite with empty or fail destructively
+      } finally {
+        this.pollInFlight = false;
+      }
+
+      this.scheduleNextPoll();
     }, 2000);
   }
 
-  private reportError(err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    this.errorMessage = msg;
-    this.actionError = msg;
+  /** Manual refresh of current run status */
+  async refreshRun(): Promise<RunDetail | null> {
+    if (!this.run?.id) return null;
+    const currentSeq = ++this.pollSequence;
+
+    try {
+      const updated = await getRun(this.run.id);
+      if (currentSeq >= this.pollSequence && this.run && this.run.id === updated.id) {
+        this.run = updated;
+        if (TERMINAL_RUN_STATUSES.has(updated.status)) {
+          this.stopPolling();
+        }
+      }
+      return updated;
+    } catch (err) {
+      this.errorMessage = err instanceof Error ? err.message : "Failed to refresh run status.";
+      return null;
+    }
+  }
+
+  /** Request cancellation of current active run */
+  async cancelCurrentRun(): Promise<boolean> {
+    if (!this.run || TERMINAL_RUN_STATUSES.has(this.run.status) || this.run.cancelRequested) {
+      return false;
+    }
+
+    try {
+      const summary = await cancelRun(this.run.id);
+      if (this.run) {
+        this.run = {
+          ...this.run,
+          cancelRequested: summary.cancelRequested,
+          status: summary.status,
+        };
+      }
+      await this.refreshRun();
+      return true;
+    } catch (err) {
+      this.errorMessage = err instanceof Error ? err.message : "Failed to cancel run.";
+      return false;
+    }
+  }
+
+  /** Setup listener to pause polling when page is hidden and resume immediately when visible */
+  private setupVisibilityListener() {
+    if (typeof document === "undefined" || this.visibilityHandler) return;
+
+    this.visibilityHandler = () => {
+      if (!document.hidden && this.run && !TERMINAL_RUN_STATUSES.has(this.run.status)) {
+        this.refreshRun().then(() => {
+          this.scheduleNextPoll();
+        });
+      }
+    };
+
+    document.addEventListener("visibilitychange", this.visibilityHandler);
+  }
+
+  /** Stops polling timer and cleans up listeners */
+  stopPolling() {
+    if (this.pollTimer) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
+    this.isPolling = false;
+    this.pollInFlight = false;
+
+    if (typeof document !== "undefined" && this.visibilityHandler) {
+      document.removeEventListener("visibilitychange", this.visibilityHandler);
+      this.visibilityHandler = null;
+    }
+  }
+
+  /** Cleanup on unmount */
+  destroy() {
+    this.stopPolling();
   }
 }

@@ -2,6 +2,7 @@
   import { page } from "$app/stores";
   import CanvasPanel from "$lib/components/CanvasPanel.svelte";
   import PageHeading from "$lib/components/PageHeading.svelte";
+  import RunPanel from "$lib/components/RunPanel.svelte";
   import StepPalette from "$lib/components/StepPalette.svelte";
   import Toast from "$lib/components/Toast.svelte";
   import { WorkflowEditor } from "$lib/editor.svelte";
@@ -50,6 +51,7 @@
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => {
       window.removeEventListener("beforeunload", handleBeforeUnload);
+      editor.destroy();
     };
   });
 
@@ -82,6 +84,16 @@
   </div>
 {:else}
   <PageHeading {editor} onpublishsuccess={handlePublishSuccess} />
+
+  {#if editor.run}
+    <div style="padding: 16px 20px 0;">
+      <RunPanel
+        run={editor.run}
+        onrefresh={() => editor.refreshRun()}
+        oncancel={() => editor.cancelCurrentRun()}
+      />
+    </div>
+  {/if}
 
   <section class="editor-container">
     <StepPalette onadd={(step) => editor.addStep(step)} />
