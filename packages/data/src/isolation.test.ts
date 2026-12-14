@@ -103,4 +103,93 @@ describe("tenant isolation", () => {
     assert.equal((await repo.getMembership(A, "user-a"))?.role, "owner");
     assert.equal((await repo.listMemberships(B)).length, 0);
   });
+
+  it("rejects cross-tenant draft updates, heartbeats, step statuses, and attempt writes", async () => {
+    const { repo, workflowId, runId } = await seed();
+
+    // Tenant B cannot overwrite Tenant A's draft
+    assert.equal(
+      await repo.updateDraft(B, workflowId, { ...definition, name: "hijacked" }),
+      null,
+    );
+    assert.equal((await repo.getWorkflow(A, workflowId))?.name, "isolation-wf");
+
+    // Tenant B cannot heartbeat Tenant A's run
+    const beforeTouch = (await repo.getRun(A, runId))!.updatedAt.getTime();
+    await new Promise((r) => setTimeout(r, 10));
+    await repo.touchRun(B, runId);
+    assert.equal((await repo.getRun(A, runId))!.updatedAt.getTime(), beforeTouch);
+
+    // Tenant B cannot record step statuses or step attempts on Tenant A's run
+    assert.equal(await repo.recordStepStatus(B, runId, "work", "custom_task", "succeeded"), null);
+    assert.equal(
+      await repo.upsertStepAttempt(B, runId, "work", 1, { kind: "execute", status: "succeeded" }),
+      null,
+    );
+    assert.equal(
+      await repo.upsertStepAttempt(B, runId, "work", 1, { kind: "compensate", status: "succeeded" }),
+      null,
+    );
+
+    const aStates = await repo.listStepStates(A, runId);
+    assert.equal(aStates.length, 1);
+    assert.equal(aStates[0].status, "running");
+    assert.equal((await repo.listStepAttempts(A, runId)).length, 0);
+  });
+
+  it("scopes listRuns filters and unfiltered listAuditEvents per tenant", async () => {
+    const { repo, workflowId, runId } = await seed();
+    const wfB = await repo.createWorkflow(B, "tenant-b-wf", definition);
+    await repo.publishVersion(B, wfB.id, "user-b");
+    const { run: runB } = await repo.createRun(B, {
+      workflowId: wfB.id,
+      version: 1,
+      idempotencyKey: "iso-b-1",
+    });
+    await repo.recordAuditEvent(B, { actorId: "user-b", type: "run.started", subjectId: runB.id });
+
+    // Filtering by Tenant A's workflowId under Tenant B returns 0 runs
+    assert.equal((await repo.listRuns(B, { workflowId })).length, 0);
+    assert.equal((await repo.listRuns(B, { status: "pending" })).length, 1);
+    assert.equal((await repo.listRuns(B, { status: "pending", workflowId: wfB.id }))[0].id, runB.id);
+    assert.equal((await repo.listRuns(A, { workflowId }))[0].id, runId);
+
+    // Unfiltered audit events never leak across tenants
+    const aEvents = await repo.listAuditEvents(A);
+    const bEvents = await repo.listAuditEvents(B);
+    assert.equal(aEvents.length, 1);
+    assert.equal(aEvents[0].subjectId, runId);
+    assert.equal(bEvents.length, 1);
+    assert.equal(bEvents[0].subjectId, runB.id);
+  });
+
+  it("seedDemoData is idempotent and isolated from other tenants", async () => {
+    const { seedDemoData, DEMO_TENANT_ID } = await import("./seed.js");
+    const repo = new InMemoryWorkflowRepository();
+
+    const first = await seedDemoData(repo);
+    assert.equal(first.workflowsCreated, 4);
+    assert.equal(first.runsCreated, 3);
+    assert.equal(first.totalWorkflows, 4);
+    assert.equal(first.totalRuns, 3);
+
+    // Running seedDemoData again creates zero duplicates
+    const second = await seedDemoData(repo);
+    assert.equal(second.workflowsCreated, 0);
+    assert.equal(second.runsCreated, 0);
+    assert.equal(second.totalWorkflows, 4);
+    assert.equal(second.totalRuns, 3);
+
+    // Another tenant sees none of the seeded workflows, runs, or audit events
+    assert.equal((await repo.listWorkflows(B)).length, 0);
+    assert.equal((await repo.listRuns(B)).length, 0);
+    assert.equal((await repo.listAuditEvents(B)).length, 0);
+
+    // Seeded compensation run preserves full step attempts and audit trail
+    const runs = await repo.listRuns(DEMO_TENANT_ID, { status: "compensated" });
+    assert.equal(runs.length, 1);
+    const attempts = await repo.listStepAttempts(DEMO_TENANT_ID, runs[0].id);
+    assert.ok(attempts.some((a) => a.kind === "compensate" && a.status === "succeeded"));
+    assert.ok((await repo.listAuditEvents(DEMO_TENANT_ID, runs[0].id)).some((e) => e.type === "run.compensated"));
+  });
 });

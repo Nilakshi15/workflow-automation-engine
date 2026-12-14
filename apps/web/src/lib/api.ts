@@ -131,16 +131,6 @@ export const TENANT_HEADERS = {
   "x-user-id": DEFAULT_USER_ID,
 } as const;
 
-import {
-  TERMINAL_RUN_STATUSES,
-  isTerminalRun,
-  shouldPollRun,
-  statusLabel,
-  statusTone,
-  durationMs,
-  formatDuration,
-} from "./run-status.js";
-
 export {
   TERMINAL_RUN_STATUSES,
   isTerminalRun,
@@ -149,7 +139,7 @@ export {
   statusTone,
   durationMs,
   formatDuration,
-};
+} from "./run-status.js";
 
 export function getActiveTenantId(): string {
   if (typeof window !== "undefined") {

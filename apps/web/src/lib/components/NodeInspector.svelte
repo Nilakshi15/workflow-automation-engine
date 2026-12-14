@@ -190,9 +190,11 @@
           oninput={handleLabelInput}
           onblur={handleLabelBlur}
           placeholder="Display name for this step"
+          aria-invalid={Boolean(fieldErrors.label)}
+          aria-describedby={fieldErrors.label ? "node-label-error" : undefined}
         />
         {#if fieldErrors.label}
-          <div class="form-error-msg">⚠️ {fieldErrors.label}</div>
+          <div id="node-label-error" class="form-error-msg" role="alert"><span aria-hidden="true">⚠️</span> {fieldErrors.label}</div>
         {/if}
       </div>
 
@@ -206,11 +208,13 @@
           oninput={handleIdInput}
           onblur={handleIdBlur}
           placeholder="step_unique_id"
+          aria-invalid={Boolean(fieldErrors.id)}
+          aria-describedby={fieldErrors.id ? "node-id-error" : "node-id-hint"}
         />
         {#if fieldErrors.id}
-          <div class="form-error-msg">⚠️ {fieldErrors.id}</div>
+          <div id="node-id-error" class="form-error-msg" role="alert"><span aria-hidden="true">⚠️</span> {fieldErrors.id}</div>
         {:else}
-          <span class="form-hint">Unique key used in topological execution order and edges</span>
+          <span id="node-id-hint" class="form-hint">Unique key used in topological execution order and edges</span>
         {/if}
       </div>
 
@@ -256,9 +260,11 @@
               handleConfigChange("url", val);
             }}
             placeholder="https://api.example.com/v1/..."
+            aria-invalid={Boolean(fieldErrors.httpUrl)}
+            aria-describedby={fieldErrors.httpUrl ? "http-url-error" : undefined}
           />
           {#if fieldErrors.httpUrl}
-            <div class="form-error-msg">⚠️ {fieldErrors.httpUrl}</div>
+            <div id="http-url-error" class="form-error-msg" role="alert"><span aria-hidden="true">⚠️</span> {fieldErrors.httpUrl}</div>
           {/if}
         </div>
 
@@ -276,11 +282,13 @@
               validateHttpStatus(code);
               handleConfigChange("mockStatus", code);
             }}
+            aria-invalid={Boolean(fieldErrors.httpStatus)}
+            aria-describedby={fieldErrors.httpStatus ? "http-status-error" : "http-status-hint"}
           />
           {#if fieldErrors.httpStatus}
-            <div class="form-error-msg">⚠️ {fieldErrors.httpStatus}</div>
+            <div id="http-status-error" class="form-error-msg" role="alert"><span aria-hidden="true">⚠️</span> {fieldErrors.httpStatus}</div>
           {:else}
-            <span class="form-hint">Status &gt;= 400 triggers step failure and retry</span>
+            <span id="http-status-hint" class="form-hint">Status &gt;= 400 triggers step failure and retry</span>
           {/if}
         </div>
 
@@ -362,11 +370,13 @@
               validateWaitDuration(ms);
               handleConfigChange("durationMs", ms);
             }}
+            aria-invalid={Boolean(fieldErrors.waitDuration)}
+            aria-describedby={fieldErrors.waitDuration ? "wait-ms-error" : "wait-ms-hint"}
           />
           {#if fieldErrors.waitDuration}
-            <div class="form-error-msg">⚠️ {fieldErrors.waitDuration}</div>
+            <div id="wait-ms-error" class="form-error-msg" role="alert"><span aria-hidden="true">⚠️</span> {fieldErrors.waitDuration}</div>
           {:else}
-            <span class="form-hint">Worker enforces a 30,000ms safety cap</span>
+            <span id="wait-ms-hint" class="form-hint">Worker enforces a 30,000ms safety cap</span>
           {/if}
         </div>
 
@@ -384,9 +394,11 @@
               handleConfigChange("taskName", val);
             }}
             placeholder="e.g. reserve_inventory, charge_payment"
+            aria-invalid={Boolean(fieldErrors.taskName)}
+            aria-describedby={fieldErrors.taskName ? "task-name-error" : undefined}
           />
           {#if fieldErrors.taskName}
-            <div class="form-error-msg">⚠️ {fieldErrors.taskName}</div>
+            <div id="task-name-error" class="form-error-msg" role="alert"><span aria-hidden="true">⚠️</span> {fieldErrors.taskName}</div>
           {/if}
         </div>
 

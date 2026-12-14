@@ -17,6 +17,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "seed": "tsc -p tsconfig.json && node dist/seed-cli.js",
     "test": "tsc -p tsconfig.json && node --test dist/repository.test.js dist/mongo.test.js dist/isolation.test.js"
   },
   "dependencies": {

@@ -141,7 +141,7 @@ console.log("Branches indexed: " + branches.map(b => b.name + "@" + b.sha.slice(
 const index = {
   generatedAt: new Date().toISOString(),
   repo: "Nilakshi15/workflow-automation-engine",
-  branch: "dev", commitSha, defaultBranch: git("branch --show-current") || "dev", branches: branches.map(b => ({ name: b.name, sha: b.sha })),
+  branch: "dev", commitSha, defaultBranch: "dev", branches: branches.map(b => ({ name: b.name, sha: b.sha })),
   docs: docs.map(({ chunks, ...rest }) => rest),
   chunks: docs.flatMap(d => d.chunks),
 };

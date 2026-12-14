@@ -195,9 +195,14 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
     return run ? clone(run) : null;
   }
 
-  async listRuns(tenantId: string, filter?: { status?: RunStatus }): Promise<RunDoc[]> {
+  async listRuns(tenantId: string, filter?: { status?: RunStatus; workflowId?: string }): Promise<RunDoc[]> {
     return [...this.runs.values()]
-      .filter((r) => r.tenantId === tenantId && (!filter?.status || r.status === filter.status))
+      .filter(
+        (r) =>
+          r.tenantId === tenantId &&
+          (!filter?.status || r.status === filter.status) &&
+          (!filter?.workflowId || r.workflowId === filter.workflowId),
+      )
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
       .map(clone);
   }
@@ -261,7 +266,7 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
     const run = this.runs.get(this.key(tenantId, runId));
     if (!run) return [];
     return [...this.attempts.values()]
-      .filter((a) => a.runId === runId)
+      .filter((a) => a.tenantId === tenantId && a.runId === runId)
       .sort(
         (a, b) =>
           a.stepId.localeCompare(b.stepId) || a.kind.localeCompare(b.kind) || a.attempt - b.attempt,
@@ -299,7 +304,9 @@ export class InMemoryWorkflowRepository implements WorkflowRepository {
   async listStepStates(tenantId: string, runId: string): Promise<StepStateDoc[]> {
     const run = this.runs.get(this.key(tenantId, runId));
     if (!run) return [];
-    return [...this.stepStates.values()].filter((s) => s.runId === runId).map(clone);
+    return [...this.stepStates.values()]
+      .filter((s) => s.tenantId === tenantId && s.runId === runId)
+      .map(clone);
   }
 
   async ping(): Promise<boolean> {

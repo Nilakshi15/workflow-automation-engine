@@ -88,3 +88,77 @@ test("upsertStepAttempt does not duplicate path in $set and $setOnInsert (regres
   const overlapping = setOnInsertKeys.filter((k) => setKeys.has(k));
   assert.deepEqual(overlapping, [], "MongoDB update document paths in $set and $setOnInsert must be mutually exclusive");
 });
+
+test("MongoWorkflowRepository scopes every tenant query by tenantId", async () => {
+  const recordedFilters: Array<{ collection: string; op: string; filter: Record<string, unknown> }> = [];
+
+  const mockCursor = {
+    sort: () => mockCursor,
+    toArray: async () => [],
+  };
+
+  const mockDb = {
+    collection: (name: string) => ({
+      findOne: async (filter: Record<string, unknown>) => {
+        recordedFilters.push({ collection: name, op: "findOne", filter });
+        if (name === COLLECTIONS.runs) {
+          return {
+            _id: "run-1",
+            tenantId: "t-iso",
+            workflowId: "wf-1",
+            version: 1,
+            status: "pending",
+            idempotencyKey: "key-1",
+            cancelRequested: false,
+            error: null,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          };
+        }
+        return null;
+      },
+      find: (filter: Record<string, unknown>) => {
+        recordedFilters.push({ collection: name, op: "find", filter });
+        return mockCursor;
+      },
+      findOneAndUpdate: async (filter: Record<string, unknown>) => {
+        recordedFilters.push({ collection: name, op: "findOneAndUpdate", filter });
+        return null;
+      },
+      updateOne: async (filter: Record<string, unknown>) => {
+        recordedFilters.push({ collection: name, op: "updateOne", filter });
+        return { matchedCount: 1 };
+      },
+      insertOne: async () => ({ acknowledged: true }),
+    }),
+  };
+
+  const repo = new MongoWorkflowRepository(mockDb as any);
+  await repo.getMembership("t-iso", "u-1");
+  await repo.listMemberships("t-iso");
+  await repo.getWorkflow("t-iso", "wf-1");
+  await repo.listWorkflows("t-iso");
+  await repo.updateDraft("t-iso", "wf-1", { name: "Updated", nodes: [], edges: [] });
+  await repo.getVersion("t-iso", "wf-1", 1);
+  await repo.listVersions("t-iso", "wf-1");
+  await repo.getRun("t-iso", "run-1");
+  await repo.getRunByIdempotencyKey("t-iso", "key-1");
+  await repo.listRuns("t-iso", { status: "running", workflowId: "wf-1" });
+  await repo.updateRunStatus("t-iso", "run-1", "running");
+  await repo.requestRunCancellation("t-iso", "run-1");
+  await repo.upsertStepAttempt("t-iso", "run-1", "step-1", 1, { kind: "execute", status: "running" });
+  await repo.listStepAttempts("t-iso", "run-1");
+  await repo.recordStepStatus("t-iso", "run-1", "step-1", "trigger", "running");
+  await repo.listStepStates("t-iso", "run-1");
+  await repo.touchRun("t-iso", "run-1");
+  await repo.listAuditEvents("t-iso", "run-1");
+
+  assert.ok(recordedFilters.length >= 18);
+  for (const entry of recordedFilters) {
+    assert.equal(
+      entry.filter.tenantId,
+      "t-iso",
+      `${entry.collection}.${entry.op} must scope filter by tenantId`,
+    );
+  }
+});

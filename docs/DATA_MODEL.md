@@ -3,12 +3,10 @@
 Design for the MongoDB persistence layer. This document is the Week 1
 deliverable that Members 1–3 code against.
 
-**Status:** implemented in `packages/data` (`@workflow/data`) — Zod document
-schemas (`src/schemas.ts`), the tenant-scoped `WorkflowRepository` contract
-(`src/repository.ts`), an in-memory implementation used by tests
-(`src/memory.ts`), and the MongoDB implementation with this index set
-(`src/mongo.ts`, `ensureIndexes`). Still to do: wire the API/worker to the
-repository and add live-Mongo integration tests under Docker Compose.
+**Status:** implemented in `packages/data` (`@workflow/data`) and wired into
+`apps/api` and `apps/worker`. For the consolidated Week 4 schema & index
+reference, see [`docs/DATABASE_SCHEMA.md`](DATABASE_SCHEMA.md) and
+[`docs/TENANCY.md`](TENANCY.md).
 
 Guiding rules (from `docs/TEAM_PLAN.md`):
 

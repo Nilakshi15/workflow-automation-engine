@@ -545,3 +545,63 @@ test("run trace events: limit/cursor pagination is bounded and complete", async 
   const body = (await clamped.json()) as { events: unknown[]; total: number };
   assert.ok(body.events.length <= body.total);
 });
+
+test("update draft: renaming in the draft renames the workflow", async () => {
+  const created = await fetch(`${base}/api/workflows`, {
+    method: "POST",
+    headers: TENANT,
+    body: JSON.stringify({
+      name: "Initial Name",
+      nodes: [{ id: "a", type: "trigger" }, { id: "b", type: "wait" }],
+      edges: [{ id: "e", from: "a", to: "b" }],
+    }),
+  });
+  const { workflow } = (await created.json()) as { workflow: { id: string } };
+  const renamed = await fetch(`${base}/api/workflows/${workflow.id}`, {
+    method: "PUT",
+    headers: TENANT,
+    body: JSON.stringify({
+      name: "Renamed Workflow",
+      nodes: [{ id: "a", type: "trigger" }, { id: "b", type: "wait" }],
+      edges: [{ id: "e", from: "a", to: "b" }],
+    }),
+  });
+  assert.equal(renamed.status, 200);
+  assert.equal(((await renamed.json()) as { workflow: { name: string } }).workflow.name, "Renamed Workflow");
+  const fetched = await fetch(`${base}/api/workflows/${workflow.id}`, { headers: TENANT });
+  assert.equal(((await fetched.json()) as { workflow: { name: string } }).workflow.name, "Renamed Workflow");
+});
+
+test("GET /api/runs validates status filter, supports workflowId + cursor, and isolates tenants", async () => {
+  const createdA = await fetch(`${base}/api/workflows`, {
+    method: "POST",
+    headers: TENANT,
+    body: JSON.stringify(graph),
+  });
+  const { workflow: wfA } = (await createdA.json()) as { workflow: { id: string } };
+  await fetch(`${base}/api/workflows/${wfA.id}/publish`, { method: "POST", headers: TENANT });
+  const startedA = await fetch(`${base}/api/workflows/${wfA.id}/runs`, {
+    method: "POST",
+    headers: { ...TENANT, "idempotency-key": "runs-filter-a1" },
+  });
+  const { run: runA } = (await startedA.json()) as { run: { id: string } };
+
+  const badStatus = await fetch(`${base}/api/runs?status=not_a_status`, { headers: TENANT });
+  assert.equal(badStatus.status, 400);
+  assert.equal(((await badStatus.json()) as { code: string }).code, "invalid_request");
+
+  const filteredA = await fetch(`${base}/api/runs?status=pending&workflowId=${wfA.id}`, { headers: TENANT });
+  assert.equal(filteredA.status, 200);
+  const bodyA = (await filteredA.json()) as { runs: Array<{ id: string }> };
+  assert.equal(bodyA.runs.length, 1);
+  assert.equal(bodyA.runs[0].id, runA.id);
+
+  // Tenant B cannot see Tenant A's run via list, detail, events, or cancel
+  const other = { "content-type": "application/json", "x-tenant-id": "tenant-isolated-b" };
+  const listB = await fetch(`${base}/api/runs?workflowId=${wfA.id}`, { headers: other });
+  assert.equal(listB.status, 200);
+  assert.equal(((await listB.json()) as { runs: unknown[] }).runs.length, 0);
+  assert.equal((await fetch(`${base}/api/runs/${runA.id}`, { headers: other })).status, 404);
+  assert.equal((await fetch(`${base}/api/runs/${runA.id}/events`, { headers: other })).status, 404);
+  assert.equal((await fetch(`${base}/api/runs/${runA.id}/cancel`, { method: "POST", headers: other })).status, 404);
+});

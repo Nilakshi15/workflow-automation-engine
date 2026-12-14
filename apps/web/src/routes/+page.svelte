@@ -1,6 +1,7 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import {
+    cancelRun,
     createWorkflow,
     getRun,
     listRuns,
@@ -12,6 +13,7 @@
     type WorkflowSummary,
   } from "$lib/api";
   import { sampleNodes, sampleEdges } from "$lib/sample";
+  import { getStatusIcon, getStatusLabel } from "$lib/timeline";
   import RunPanel from "$lib/components/RunPanel.svelte";
   import Toast from "$lib/components/Toast.svelte";
   import { onDestroy, onMount } from "svelte";
@@ -123,9 +125,28 @@
   const publishedCount = $derived(workflows.filter((w) => w.status === "published").length);
   const draftCount = $derived(workflows.filter((w) => w.status === "draft").length);
   const successRuns = $derived(runs.filter((r) => r.status === "succeeded").length);
-  const successRate = $derived(
-    runs.length > 0 ? Math.round((successRuns / runs.length) * 100) : 100,
+  const successRateLabel = $derived(
+    runs.length > 0 ? `${Math.round((successRuns / runs.length) * 100)}%` : "—",
   );
+
+  async function handleCancelMonitoredRun() {
+    if (!monitoredRun || TERMINAL_RUN_STATUSES.has(monitoredRun.status) || monitoredRun.cancelRequested) {
+      return;
+    }
+    try {
+      const updated = await cancelRun(monitoredRun.id);
+      monitoredRun = {
+        ...monitoredRun,
+        cancelRequested: updated.cancelRequested,
+        status: updated.status,
+      };
+      toastMessage = `Cancellation requested for run ${monitoredRun.id.slice(0, 8)}...`;
+      toastType = "info";
+      await inspectRun(monitoredRun.id);
+    } catch (err) {
+      monitoredRunError = err instanceof Error ? err.message : "Failed to cancel run.";
+    }
+  }
 
   async function handleCreateWorkflow() {
     if (!newWorkflowName.trim()) return;
@@ -232,34 +253,34 @@
   }
 </script>
 
-<div style="padding: 28px; max-width: 1300px; margin: 0 auto; width: 100%;">
+<div class="dashboard-page">
   <!-- Dashboard Top Banner -->
-  <div style="display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 24px;">
+  <div class="dashboard-header">
     <div>
-      <h1 style="font-size: 22px; font-weight: 700; color: var(--text-primary); margin: 0 0 6px;">
+      <h1 class="dashboard-title">
         Workflow Engine Dashboard
       </h1>
-      <p style="font-size: 13px; color: var(--text-secondary); margin: 0;">
+      <p class="dashboard-subtitle">
         Orchestration health, workflow definitions, and real-time execution statistics.
       </p>
     </div>
 
-    <div style="display: flex; gap: 10px;">
-      <button class="btn btn-secondary btn-sm" onclick={loadData} disabled={loading}>
-        <span>🔄</span>
+    <div class="dashboard-header-actions">
+      <button type="button" class="btn btn-secondary btn-sm" onclick={loadData} disabled={loading}>
+        <span aria-hidden="true">🔄</span>
         <span>Refresh</span>
       </button>
-      <button class="btn btn-primary btn-sm" onclick={() => (showCreateModal = true)}>
-        <span>+</span>
+      <button type="button" class="btn btn-primary btn-sm" onclick={() => (showCreateModal = true)}>
+        <span aria-hidden="true">+</span>
         <span>Create Workflow</span>
       </button>
     </div>
   </div>
 
   {#if errorMessage}
-    <div style="padding: 12px 16px; background: #fff0eb; border: 1px solid #ffd4c7; border-radius: 8px; margin-bottom: 20px; color: #b03814; font-size: 12px; display: flex; align-items: center; justify-content: space-between;">
-      <span>⚠️ {errorMessage} (Ensure API server is running on localhost:4000)</span>
-      <button class="btn btn-secondary btn-sm" onclick={loadData}>Retry</button>
+    <div class="dashboard-error-banner" role="alert">
+      <span><span aria-hidden="true">⚠️</span> {errorMessage} (Ensure the API server is running and reachable.)</span>
+      <button type="button" class="btn btn-secondary btn-sm" onclick={loadData}>Retry</button>
     </div>
   {/if}
 
@@ -285,13 +306,13 @@
 
     <div class="metric-card">
       <span class="metric-label">Success Rate</span>
-      <span class="metric-value">{successRate}%</span>
-      <span class="metric-desc">{runs.length} recent runs</span>
+      <span class="metric-value">{successRateLabel}</span>
+      <span class="metric-desc">{runs.length} recent {runs.length === 1 ? "run" : "runs"}</span>
     </div>
   </div>
 
   <!-- Content Sections: Workflows & Recent Runs -->
-  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 10px;">
+  <div class="dashboard-split-grid">
     <!-- Workflows Summary Card -->
     <div>
       <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
@@ -418,7 +439,8 @@
                   </td>
                   <td>
                     <span class="badge badge-{run.status}">
-                      {run.status}
+                      <span aria-hidden="true">{getStatusIcon(run.status)}</span>
+                      <span>{getStatusLabel(run.status)}</span>
                     </span>
                   </td>
                   <td>v{run.versionNumber}</td>
@@ -475,12 +497,17 @@
           </button>
         </div>
       </div>
-      <RunPanel run={monitoredRun} error={monitoredRunError} />
+      <RunPanel
+        run={monitoredRun}
+        error={monitoredRunError}
+        onrefresh={() => monitoredRun && inspectRun(monitoredRun.id)}
+        oncancel={handleCancelMonitoredRun}
+      />
     </div>
   {:else if monitoredRunError}
-    <div style="margin-top: 24px; padding: 16px; background: #fff0eb; border: 1px solid #ffd4c7; border-radius: 8px; color: #b03814; font-size: 12px; display: flex; align-items: center; justify-content: space-between;">
-      <span>⚠️ {monitoredRunError}</span>
-      <button class="btn btn-secondary btn-sm" onclick={() => (monitoredRunError = null)}>✕</button>
+    <div style="margin-top: 24px; padding: 16px; background: #fff0eb; border: 1px solid #ffd4c7; border-radius: 8px; color: #991b1b; font-size: 12px; display: flex; align-items: center; justify-content: space-between;">
+      <span><span aria-hidden="true">⚠️</span> {monitoredRunError}</span>
+      <button type="button" class="btn btn-secondary btn-sm" aria-label="Dismiss run monitoring error" onclick={() => (monitoredRunError = null)}>✕</button>
     </div>
   {/if}
 </div>
@@ -491,6 +518,7 @@
     class="modal-backdrop"
     role="dialog"
     aria-modal="true"
+    aria-labelledby="dashboard-create-modal-title"
     tabindex="-1"
     onclick={(e) => {
       if (e.target === e.currentTarget) showCreateModal = false;
@@ -501,10 +529,10 @@
   >
     <div class="modal-dialog">
       <div class="modal-header">
-        <h3 style="margin: 0; font-size: 15px; font-weight: 700; color: var(--text-primary);">
+        <h3 id="dashboard-create-modal-title" style="margin: 0; font-size: 15px; font-weight: 700; color: var(--text-primary);">
           Create New Workflow
         </h3>
-        <button class="btn-icon" onclick={() => (showCreateModal = false)}>✕</button>
+        <button type="button" class="btn-icon" aria-label="Close create workflow dialog" onclick={() => (showCreateModal = false)}>✕</button>
       </div>
 
       <div class="modal-body">
@@ -569,3 +597,61 @@
     ondismiss={() => (toastMessage = null)}
   />
 {/if}
+
+<style>
+  .dashboard-page {
+    padding: 28px;
+    max-width: 1300px;
+    margin: 0 auto;
+    width: 100%;
+  }
+
+  .dashboard-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 24px;
+  }
+
+  .dashboard-title {
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin: 0 0 6px;
+  }
+
+  .dashboard-subtitle {
+    font-size: 13px;
+    color: var(--text-secondary);
+    margin: 0;
+  }
+
+  .dashboard-header-actions {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .dashboard-error-banner {
+    padding: 12px 16px;
+    background: #fff0eb;
+    border: 1px solid #ffd4c7;
+    border-radius: 8px;
+    margin-bottom: 20px;
+    color: #991b1b;
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  @media (max-width: 768px) {
+    .dashboard-page {
+      padding: 16px;
+    }
+  }
+</style>

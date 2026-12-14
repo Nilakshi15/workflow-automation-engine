@@ -76,7 +76,7 @@ export interface WorkflowRepository {
   getRun(tenantId: string, runId: string): Promise<RunDoc | null>;
   /** Look up a run by its idempotency key (start-run endpoint, 5.2). */
   getRunByIdempotencyKey(tenantId: string, idempotencyKey: string): Promise<RunDoc | null>;
-  listRuns(tenantId: string, filter?: { status?: RunStatus }): Promise<RunDoc[]>;
+  listRuns(tenantId: string, filter?: { status?: RunStatus; workflowId?: string }): Promise<RunDoc[]>;
   /**
    * Set a run's status (and optionally its terminal error). Callers must
    * guard the transition with the worker state machine (state.ts).

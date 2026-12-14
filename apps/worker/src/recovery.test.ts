@@ -155,4 +155,44 @@ describe("recovery sweep metrics", () => {
     assert.equal(metrics.byOutcome.succeeded, 1);
     assert.ok(metrics.durationMs >= 0);
   });
+
+  it("preserves per-tenant isolation when recovering stale runs across multiple tenants", async () => {
+    const repo = new InMemoryWorkflowRepository();
+    const def = {
+      name: "multi-tenant-wf",
+      nodes: [
+        { id: "t", type: "trigger" as const, config: {} },
+        { id: "w", type: "wait" as const, config: { durationMs: 0 } },
+      ],
+      edges: [{ id: "e1", from: "t", to: "w" }],
+    };
+
+    const wfA = await repo.createWorkflow("tenant-a", def.name, def);
+    await repo.publishVersion("tenant-a", wfA.id, "user-a");
+    const { run: runA } = await repo.createRun("tenant-a", {
+      workflowId: wfA.id,
+      version: 1,
+      idempotencyKey: "mt-a",
+    });
+
+    const wfB = await repo.createWorkflow("tenant-b", def.name, def);
+    await repo.publishVersion("tenant-b", wfB.id, "user-b");
+    const { run: runB } = await repo.createRun("tenant-b", {
+      workflowId: wfB.id,
+      version: 1,
+      idempotencyKey: "mt-b",
+    });
+
+    const results = await recoverStaleRuns(repo, {
+      staleAfterMs: 60_000,
+      now: () => new Date(Date.now() + 10 * 60_000),
+    });
+
+    assert.equal(results.length, 2);
+    assert.equal((await repo.getRun("tenant-a", runA.id))?.status, "succeeded");
+    assert.equal((await repo.getRun("tenant-b", runB.id))?.status, "succeeded");
+    // Cross-tenant reads remain empty even after recovery
+    assert.equal(await repo.getRun("tenant-a", runB.id), null);
+    assert.equal(await repo.getRun("tenant-b", runA.id), null);
+  });
 });

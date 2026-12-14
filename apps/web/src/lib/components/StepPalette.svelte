@@ -15,16 +15,16 @@
   );
 </script>
 
-<aside class="step-panel">
+<aside class="step-panel" aria-label="Step palette">
   <div class="palette-header">
     <h2 class="palette-title">Step Palette</h2>
     <p class="palette-subtitle">Click to append to workflow</p>
   </div>
 
   <div class="search-input-wrap">
-    <span>🔍</span>
+    <span aria-hidden="true">🔍</span>
     <input
-      type="text"
+      type="search"
       placeholder="Filter steps..."
       bind:value={query}
       aria-label="Filter step kinds"
@@ -41,7 +41,7 @@
           class="step-card"
           onclick={() => onadd(step)}
         >
-          <div class="step-icon icon-{step.iconClass}">
+          <div class="step-icon icon-{step.iconClass}" aria-hidden="true">
             {step.glyph}
           </div>
           <div class="step-info">
