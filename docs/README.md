@@ -1,6 +1,6 @@
-# Workflow Automation Engine — Week 1–3 Documentation Index
+# Workflow Automation Engine — Project Documentation Index
 
-This documentation suite presents the consolidated Week 1, Week 2, and Week 3 progress, architecture, module designs, API contract, and verification status of the **Workflow Automation Engine** team project.
+This documentation suite presents the project plan, architecture, module designs, API contract, weekly progress, and verification status of the **Workflow Automation Engine** team project.
 
 > **Consolidation status (2026-12-05):** Branch `audit/week2-week3-reconciliation` consolidates all five members' Week 1–3 contributions onto the local project foundation and brings in the remaining commits from PR #11 (`feat/orchestration-recovery-audit`), PR #14 (`integrate/audit-worker-fixes`), and `feature/backend-api`.
 
@@ -38,6 +38,10 @@ This documentation suite presents the consolidated Week 1, Week 2, and Week 3 pr
 
 - [API Contract (Consolidated v1.1)](API/api-contract.md) (canonical draft also at [API_CONTRACT.md](API_CONTRACT.md))
 - [Developer Setup Guide](SETUP.md)
+- [Deployment and Operations Notes](DEPLOYMENT.md)
+- [Week 4 End-to-End Demo Script](WEEK4_DEMO.md)
+- [Final Project Report](FINAL_REPORT.md)
+- [Architecture diagram](ARCHITECTURE.md)
 - [Technical Conventions](TECHNICAL.md)
 - [Week 3 Demo Guide](WEEK3_DEMO.md)
 - [Integration Log](INTEGRATION.md)

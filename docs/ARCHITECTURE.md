@@ -6,6 +6,24 @@ question instead of every document in the repo.
 
 ## System overview
 
+```mermaid
+flowchart LR
+  Browser[Browser / SvelteKit UI] -->|REST via /api proxy| API[Express API]
+  API -->|tenant-scoped reads and writes| Mongo[(MongoDB replica set)]
+  API -->|enqueue { runId, tenantId }| Queue[(Redis / BullMQ)]
+  Queue --> Worker[Workflow worker]
+  Worker -->|load published graph; persist run, attempts, events| Mongo
+  Shared[Shared graph schemas and validation] -. contract .-> Browser
+  Shared -. contract .-> API
+  Shared -. contract .-> Worker
+  Config[Validated environment config] -. settings .-> API
+  Config -. settings .-> Worker
+```
+
+The browser builds and monitors workflows. The API validates requests and owns workflow/run lifecycle
+operations. Redis transports run jobs; the worker executes registered step handlers and persists state
+in MongoDB. The shared package keeps graph rules consistent across the UI, API, and worker.
+
 ```text
  Browser
     |  (SvelteKit app: canvas, validation, run views)
