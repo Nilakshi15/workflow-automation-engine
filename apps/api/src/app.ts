@@ -8,7 +8,7 @@ import { createRunsRouter, createWorkflowRouter, type ApiDependencies } from "./
  * default an in-memory repository and a logging enqueue are used, while
  * server.ts injects the MongoDB repository and the real BullMQ queue.
  */
-export function createApp(deps?: Partial<ApiDependencies>) {
+export function createApp(deps?: Partial<ApiDependencies> & { corsOrigin?: string }) {
   const dependencies: ApiDependencies = {
     repository: deps?.repository ?? new InMemoryWorkflowRepository(),
     enqueueRun:
@@ -19,8 +19,34 @@ export function createApp(deps?: Partial<ApiDependencies>) {
     authMode: deps?.authMode ?? "header",
   };
 
+  const allowedOrigins = (deps?.corsOrigin ?? "")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+
   const app = express();
   app.disable("x-powered-by");
+
+  if (allowedOrigins.length > 0) {
+    app.use((request, response, next) => {
+      const origin = request.header("origin");
+      if (origin && (allowedOrigins.includes("*") || allowedOrigins.includes(origin))) {
+        response.setHeader("Access-Control-Allow-Origin", allowedOrigins.includes("*") ? "*" : origin);
+        response.setHeader("Vary", "Origin");
+        response.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
+        response.setHeader(
+          "Access-Control-Allow-Headers",
+          "Content-Type, X-Tenant-Id, X-User-Id, Authorization, Idempotency-Key",
+        );
+      }
+      if (request.method === "OPTIONS") {
+        response.status(204).end();
+        return;
+      }
+      next();
+    });
+  }
+
   app.use(express.json({ limit: "256kb" }));
   app.use("/api/workflows", createWorkflowRouter(dependencies));
   app.use("/api/runs", createRunsRouter(dependencies));

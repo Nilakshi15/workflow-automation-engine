@@ -57,8 +57,8 @@
 
 <div class="canvas-panel" role="region" aria-label="Workflow interactive editor canvas">
   <!-- Canvas Sub-header / Execution order indicator -->
-  <div class="canvas-topbar">
-    <div class="canvas-metrics">
+  <div class="canvas-topbar" style="height: auto; min-height: 42px; padding: 6px 16px; gap: 10px; flex-wrap: wrap;">
+    <div class="canvas-metrics" style="flex-wrap: wrap;">
       <span>
         <strong>{editor.nodes.length}</strong> {editor.nodes.length === 1 ? "step" : "steps"}
       </span>

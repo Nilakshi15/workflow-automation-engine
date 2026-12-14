@@ -11,11 +11,16 @@ through `@workflow/data`; routes never build raw Mongo queries.
 | POST / GET | `/api/workflows` | Create draft (201) / list (no nodes/edges in list items) |
 | GET / PUT | `/api/workflows/:id` | Read / save draft (full replacement, last write wins) |
 | POST | `/api/workflows/:id/publish` | Full graph validation, then immutable version (201) |
-| POST | `/api/workflows/:id/runs` | `Idempotency-Key` required; 202 created, 200 repeat, 409 unpublished |
-| GET | `/api/runs?workflowId=&status=&limit=&cursor=` | Newest first |
+| GET | `/api/workflows/:id/versions` | List immutable published versions ascending (200) |
+| GET | `/api/workflows/:id/versions/:version` | Get specific immutable published version snapshot (200 / 404) |
+| POST | `/api/workflows/:id/runs` | `Idempotency-Key` required; 202 created, 200 repeat, 409 unpublished or conflict |
+| GET | `/api/runs?workflowId=&status=&limit=&cursor=` | Newest first; validates `status` against `RUN_STATUSES` |
 | GET | `/api/runs/:id` | Run detail + timeline steps/attempts in execution order |
+| GET | `/api/runs/:id/events?limit=&cursor=` | Paginated audit trace events (max 500 per page) |
 | POST | `/api/runs/:id/cancel` | Sets `cancelRequested`; 409 if already terminal |
 | GET | `/health/live`, `/health/ready` | Liveness / readiness |
+
+For complete request/response schemas and error codes, see [`docs/API_REFERENCE.md`](../API_REFERENCE.md).
 
 ## Cross-cutting
 

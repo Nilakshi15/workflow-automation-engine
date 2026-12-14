@@ -326,3 +326,82 @@ test("E2E: deliberate failure exhausts retries and triggers reverse-order compen
     customRegistry = undefined;
   }
 });
+
+test("E2E: cooperative cancellation stops a multi-step run at the next boundary", async () => {
+  let releaseFirstStep!: () => void;
+  const firstStepEntered = new Promise<void>((resolve) => {
+    customRegistry = {
+      ...defaultHandlers,
+      custom_task: {
+        execute: async (ctx) => {
+          if (ctx.stepId === "step_one") {
+            resolve();
+            await new Promise<void>((done) => {
+              releaseFirstStep = done;
+            });
+          }
+          return { output: { ok: true } };
+        },
+      },
+    };
+  });
+
+  try {
+    const wfRes = await fetch(`${base}/api/workflows`, {
+      method: "POST",
+      headers: headersA,
+      body: JSON.stringify({
+        name: "Cancellation E2E",
+        nodes: [
+          { id: "trigger", type: "trigger", label: "Start", config: {} },
+          { id: "step_one", type: "custom_task", label: "Step One", config: { taskName: "one" } },
+          { id: "step_two", type: "custom_task", label: "Step Two", config: { taskName: "two" } },
+        ],
+        edges: [
+          { id: "e1", from: "trigger", to: "step_one" },
+          { id: "e2", from: "step_one", to: "step_two" },
+        ],
+      }),
+    });
+    const { workflow } = (await wfRes.json()) as { workflow: { id: string } };
+    await fetch(`${base}/api/workflows/${workflow.id}/publish`, { method: "POST", headers: headersA });
+
+    const runRes = await fetch(`${base}/api/workflows/${workflow.id}/runs`, {
+      method: "POST",
+      headers: { ...headersA, "idempotency-key": "e2e-cancel-1" },
+    });
+    assert.equal(runRes.status, 202);
+    const { run: createdRun } = (await runRes.json()) as { run: { id: string } };
+
+    await firstStepEntered;
+    const cancelRes = await fetch(`${base}/api/runs/${createdRun.id}/cancel`, {
+      method: "POST",
+      headers: headersA,
+    });
+    assert.equal(cancelRes.status, 200);
+    assert.equal(((await cancelRes.json()) as { run: { cancelRequested: boolean } }).run.cancelRequested, true);
+
+    releaseFirstStep();
+    await drainJobs();
+
+    const detail = (await (await fetch(`${base}/api/runs/${createdRun.id}`, { headers: headersA })).json()) as {
+      run: {
+        status: string;
+        cancelRequested: boolean;
+        steps: Array<{ nodeId: string; status: string }>;
+      };
+    };
+    assert.equal(detail.run.status, "cancelled");
+    assert.equal(detail.run.cancelRequested, true);
+    const byId = new Map(detail.run.steps.map((s) => [s.nodeId, s.status]));
+    assert.equal(byId.get("step_one"), "succeeded");
+    assert.equal(byId.get("step_two"), "pending");
+
+    const eventsRes = await fetch(`${base}/api/runs/${createdRun.id}/events`, { headers: headersA });
+    const { events } = (await eventsRes.json()) as { events: Array<{ type: string }> };
+    assert.ok(events.some((e) => e.type === "run.cancel_requested"));
+    assert.ok(events.some((e) => e.type === "run.cancelled"));
+  } finally {
+    customRegistry = undefined;
+  }
+});

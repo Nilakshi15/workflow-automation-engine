@@ -13,10 +13,14 @@ const baseEnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   MONGODB_URI: z.string().url().default("mongodb://localhost:27017/workflow_engine?replicaSet=rs0"),
   REDIS_URL: z.string().url().default("redis://localhost:6379"),
+  WORKFLOW_QUEUE_NAME: z.string().min(1).default("workflow-runs"),
 });
 
 const apiEnvSchema = baseEnvSchema.extend({
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  AUTH_MODE: z.enum(["dev", "header"]).default("dev"),
+  CORS_ORIGIN: z.string().optional(),
+  SEED_DEMO_DATA: z.enum(["true", "false"]).default("true"),
 });
 
 const workerEnvSchema = baseEnvSchema.extend({
@@ -27,7 +31,6 @@ const workerEnvSchema = baseEnvSchema.extend({
   RUN_DEADLINE_MS: z.coerce.number().int().min(1_000).max(86_400_000).default(600_000),
   // How many stale runs the recovery sweep resumes in parallel.
   RECOVERY_SWEEP_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(4),
-  WORKFLOW_QUEUE_NAME: z.string().min(1).default("workflow-runs"),
 });
 
 export type ApiConfig = z.infer<typeof apiEnvSchema>;

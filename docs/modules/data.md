@@ -6,9 +6,11 @@ deliverable that Members 1–3 code against.
 **Status:** implemented in `packages/data` (`@workflow/data`) — Zod document
 schemas (`src/schemas.ts`), the tenant-scoped `WorkflowRepository` contract
 (`src/repository.ts`), an in-memory implementation used by tests
-(`src/memory.ts`), and the MongoDB implementation with this index set
-(`src/mongo.ts`, `ensureIndexes`). Still to do: wire the API/worker to the
-repository and add live-Mongo integration tests under Docker Compose.
+(`src/memory.ts`), the MongoDB implementation with this index set
+(`src/mongo.ts`, `ensureIndexes`), and idempotent demo seeding
+(`src/seed.ts`, `src/seed-cli.ts`). Both `apps/api` and `apps/worker` are
+wired directly to `WorkflowRepository`. See [`docs/DATABASE_SCHEMA.md`](../DATABASE_SCHEMA.md)
+and [`docs/TENANCY.md`](../TENANCY.md).
 
 Guiding rules (from `docs/TEAM_PLAN.md`):
 
@@ -131,18 +133,18 @@ Append-only record of significant actions (`workflow.published`,
    collection — **decided for now:** embedded until drafts need their own
    history.
 
-## Remaining follow-ups
+## Status of follow-ups
 
-- Wire `apps/api` routes and `apps/worker` persistence to
-  `WorkflowRepository` (never raw Mongo queries in routes/handlers).
-- Live-Mongo integration tests under Docker Compose (index creation,
-  unique-violation behaviour) — the repository contract tests in
-  `packages/data` already cover the semantics against the in-memory
-  implementation.
-- Tenant context middleware deriving `tenantId` from authenticated
-  membership (Week 2, with Member 2) — **done:** API `authMode: "dev"`
-  verifies `X-User-Id` membership via this repository (401/403), seeded
-  by `seedDemoTenant`; real JWT auth is still a later replacement.
+- `apps/api` routes and `apps/worker` persistence are wired exclusively to
+  `WorkflowRepository` (zero raw Mongo queries in routes or handlers).
+- `tests/e2e-integration.test.ts`, `packages/data/src/isolation.test.ts`, and
+  `packages/data/src/mongo.test.ts` cover repository semantics, index specs,
+  `$set`/`$setOnInsert` disjointness, `tenantId` query scoping, and
+  cross-tenant isolation; live MongoDB 8 replica-set execution is documented
+  in [`docs/TESTING.md`](../TESTING.md).
+- Tenant context middleware (`AUTH_MODE=dev`) verifies `X-User-Id` membership
+  via `WorkflowRepository` (`401`/`403`), seeded by `seedDemoTenant` /
+  `seedDemoData`; production JWT auth remains post-MVP.
 
 ## Crash recovery and duplicate delivery
 

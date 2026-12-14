@@ -92,4 +92,7 @@
 - **Current completion status:**
   - **Implemented & Integrated:** Monorepo scripts, CI workflow, Docker Compose config, shared contracts, E2E tests, and Week 1–3 docs are complete.
   - **Tested:** CI-equivalent checks (`build`, `test`, `test:e2e`, `check`, `demo`) pass locally.
-  - **Pending (Week 4):** Full Docker Compose live stack rehearsal (MongoDB 8 + Redis 7 + API + Worker + Web) and GitHub branch protection configuration by repo owner.
+  - **Week 4 delivery docs (PR #17 + consolidation):** Added local deployment/operations notes, Mermaid architecture diagram, final demo script, and final report; fixed `defaultBranch: "dev"` in `scripts/build-docs-index.mjs`.
+  - **Live verification:** MongoDB 8 (`rs0`) and Redis 7 started in Docker Compose; API, worker, and web app started locally. The Order Fulfillment Saga validated, published, and ran successfully under `demo-tenant`.
+  - **Live failure-injection result:** Earlier Dec 5 published `v3` retried the simulated payment failure, then failed because `reserve` compensation was also set to fail (confirming retry and compensation-failure handling). Subsequent live full-stack audit verified 3x retries + clean reverse-order compensation ending in `compensated` against live MongoDB 8 + Redis 7 + BullMQ.
+  - **Remaining follow-up:** GitHub branch protection, PR #17 review/merge reconciliation, and production hosting/authentication setup remain repository-owner tasks.

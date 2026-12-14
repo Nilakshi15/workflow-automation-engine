@@ -6,7 +6,7 @@ Everything needed to run the project from a clean clone.
 
 - Node.js 20 or newer (developed and tested on Node 22)
 - npm 10 or newer
-- Docker with Docker Compose (for MongoDB and Redis)
+- Docker with Docker Compose (for MongoDB 8 replica set and Redis 7)
 - Git
 
 ## Install
@@ -16,29 +16,22 @@ git clone https://github.com/Nilakshi15/workflow-automation-engine.git
 cd workflow-automation-engine
 cp .env.example .env          # PowerShell: Copy-Item .env.example .env
 npm install                   # installs all workspaces and builds shared packages
-docker compose up -d          # MongoDB (replica set rs0) and Redis
+npm run infra:up              # starts MongoDB (replica set rs0) and Redis
 ```
 
-The MongoDB replica-set initializer can take a few seconds on first
-start. `docker compose ps` should show `mongodb` as healthy.
+The MongoDB replica-set initializer can take a few seconds on first start. `docker compose ps` should show both `mongodb` and `redis` as `healthy`.
 
-## Environment variables
+## Seed Demo Data
 
-All services read the repository-root `.env`. Never commit `.env`.
+When `AUTH_MODE=dev` and `SEED_DEMO_DATA=true` (the defaults), starting `apps/api` automatically seeds `demo-tenant`, `demo-user`, 4 sample workflows, and 3 historical runs idempotently. You can also run the standalone seeder anytime:
 
-| Variable | Default | Used by | Purpose |
-|---|---|---|---|
-| `NODE_ENV` | `development` | all | `development`, `test`, or `production` |
-| `PORT` | `4000` | api | API listen port |
-| `MONGODB_URI` | `mongodb://localhost:27017/workflow_engine?replicaSet=rs0` | api, worker | MongoDB connection |
-| `REDIS_URL` | `redis://localhost:6379` | api, worker | Redis connection |
-| `WORKER_CONCURRENCY` | `4` | worker | Jobs processed in parallel |
-| `WORKFLOW_QUEUE_NAME` | `workflow-runs` | worker, api | BullMQ queue name |
-| `RECOVERY_SWEEP_INTERVAL_MS` | `60000` | worker | Periodic stale-run recovery sweep interval |
-| `RUN_DEADLINE_MS` | `600000` | worker | Max wall-clock duration per run before compensation |
-| `RECOVERY_SWEEP_CONCURRENCY` | `4` | worker | Bounded parallel recovery workers |
-| `AUTH_MODE` | `dev` | api | `dev` = membership-checked `X-Tenant-Id`/`X-User-Id` headers (seeded `demo-tenant`/`demo-user`); `header` = trusted tenant header only |
-| `API_URL` | `http://localhost:4000` | web | Where the web server forwards `/api/*` |
+```bash
+npm run seed
+```
+
+## Environment Variables
+
+All services read the repository-root `.env`. Never commit `.env`. See [`docs/ENVIRONMENT_VARIABLES.md`](ENVIRONMENT_VARIABLES.md) for the full variable reference.
 
 ## Run
 
@@ -50,23 +43,22 @@ npm run dev:worker    # BullMQ worker (needs Redis + MongoDB)
 npm run dev:web       # SvelteKit dev server on http://localhost:5173
 ```
 
-Docker helpers: `npm run infra:up`, `npm run infra:down`,
-`docker compose logs -f mongodb redis`.
+Docker helpers: `npm run infra:up`, `npm run infra:down`, `docker compose logs -f mongodb redis`.
 
 ## Verify
 
 ```bash
 npm run build         # compiles every workspace
-npm test              # all unit tests
+npm test              # all workspace suites + tests/e2e-integration.test.ts
 npm run check         # svelte-check (type-checks the web app)
+npm run demo          # builds and runs demo, recovery, and orchestrator suites
 ```
 
-## Documentation website
+See [`docs/TESTING.md`](TESTING.md) and [`docs/DEPLOYMENT.md`](DEPLOYMENT.md) for testing and production deployment details.
 
-The docs portal in `docs-site/` is published with GitHub Pages (see
-`.github/workflows/pages.yml`). Repository admins enable it once under
-**Settings → Pages → Source: GitHub Actions**. Locally, regenerate the
-search/chat index after editing docs and preview the folder:
+## Documentation Website
+
+The docs portal in `docs-site/` is published with GitHub Pages (see `.github/workflows/pages.yml`). Locally, regenerate the search/chat index after editing docs and preview the folder:
 
 ```bash
 node scripts/build-docs-index.mjs

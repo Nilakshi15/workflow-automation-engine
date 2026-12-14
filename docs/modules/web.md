@@ -8,9 +8,11 @@ SvelteKit 2 + Svelte 5 frontend. Owner: Nilakshi (Member 1).
   (add/drag/connect/delete), per-node configuration, and validation
   feedback via `POST /api/workflows/validate`.
 - Workflow lifecycle from the UI: save draft, publish immutable version,
-  start a run, and monitor runs (list + detail timeline). The integrated
-  editor and run-monitoring pages arrived via PR #8 (see
-  [../INTEGRATION.md](../INTEGRATION.md)); newer UI work branches off `dev`.
+  inspect published versions (`PageHeading`), start a run, filter run
+  history (`src/lib/run-filters.ts`, `/runs`), and monitor runs with
+  live 2s polling, execution timeline, and audit trace events (`/runs/[id]`).
+- Responsive navigation drawer, focus-visible styles, ARIA landmarks, and
+  keyboard accessibility across the studio and run views.
 - `/api/*` is forwarded to the Express API by a SvelteKit server route
   (`API_URL`, default `http://localhost:4000`) — single origin, no CORS.
 

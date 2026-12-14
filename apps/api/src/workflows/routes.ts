@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import {
+  RUN_STATUSES,
   topologicalOrder,
   validateWorkflowGraph,
   workflowDefinitionSchema,
@@ -40,13 +41,13 @@ type TenantRequest = Request & { tenantId?: string };
  */
 export function makeRequireTenant(deps: ApiDependencies) {
   return async (request: TenantRequest, response: Response, next: () => void): Promise<void> => {
-    const tenantId = request.header("x-tenant-id");
+    const tenantId = request.header("x-tenant-id")?.trim();
     if (!tenantId) {
       sendError(response, 401, "unauthenticated", "Missing X-Tenant-Id tenant context header.");
       return;
     }
     if (deps.authMode === "dev") {
-      const userId = request.header("x-user-id");
+      const userId = request.header("x-user-id")?.trim();
       if (!userId) {
         sendError(response, 401, "unauthenticated", "Missing X-User-Id identity header.");
         return;
@@ -275,7 +276,7 @@ export function createWorkflowRouter(deps: ApiDependencies): Router {
   // --- Start a run (Week 3, contract Section 5.2) ------------------------
   router.post("/:id/runs", async (request: TenantRequest, response) => {
     const tenantId = tenantOf(request);
-    const idempotencyKey = request.header("idempotency-key");
+    const idempotencyKey = request.header("idempotency-key")?.trim();
     if (!idempotencyKey) {
       sendError(response, 400, "invalid_request", "Idempotency-Key header is required.", [
         { message: "Idempotency-Key header is required.", path: "Idempotency-Key" },
@@ -361,14 +362,27 @@ export function createRunsRouter(deps: ApiDependencies): Router {
   // --- Run history (Section 5.3; limit now, cursor as offset) ----------
   router.get("/", async (request: TenantRequest, response) => {
     const tenantId = tenantOf(request);
-    const status = request.query.status as string | undefined;
-    const workflowId = request.query.workflowId as string | undefined;
+    const statusRaw = typeof request.query.status === "string" ? request.query.status.trim() : undefined;
+    if (statusRaw && !(RUN_STATUSES as readonly string[]).includes(statusRaw)) {
+      sendError(
+        response,
+        400,
+        "invalid_request",
+        `Invalid status filter '${statusRaw}'. Expected one of: ${RUN_STATUSES.join(", ")}.`,
+        [{ message: `Invalid status '${statusRaw}'.`, path: "status" }],
+      );
+      return;
+    }
+    const status = statusRaw as RunDoc["status"] | undefined;
+    const workflowId =
+      typeof request.query.workflowId === "string" && request.query.workflowId.trim()
+        ? request.query.workflowId.trim()
+        : undefined;
     const limitRaw = Number(request.query.limit ?? 20);
     const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.trunc(limitRaw), 1), 100) : 20;
     const offset = Math.max(Number.parseInt((request.query.cursor as string) ?? "0", 10) || 0, 0);
 
-    let runs = await repo.listRuns(tenantId, status ? { status: status as RunDoc["status"] } : undefined);
-    if (workflowId) runs = runs.filter((r) => r.workflowId === workflowId);
+    const runs = await repo.listRuns(tenantId, status || workflowId ? { status, workflowId } : undefined);
     runs.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     const page = runs.slice(offset, offset + limit);
     const nextOffset = offset + limit;

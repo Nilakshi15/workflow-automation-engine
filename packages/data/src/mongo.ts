@@ -51,6 +51,7 @@ export const INDEX_SPECS: Record<string, IndexDescription[]> = {
   [COLLECTIONS.runs]: [
     { key: { tenantId: 1, idempotencyKey: 1 }, unique: true },
     { key: { tenantId: 1, status: 1, createdAt: -1 } },
+    { key: { tenantId: 1, workflowId: 1, createdAt: -1 } },
   ],
   [COLLECTIONS.stepAttempts]: [
     { key: { runId: 1, stepId: 1, kind: 1, attempt: 1 }, unique: true },
@@ -283,9 +284,10 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     return fromStored<RunDoc>(doc as never);
   }
 
-  async listRuns(tenantId: string, filter?: { status?: RunStatus }): Promise<RunDoc[]> {
+  async listRuns(tenantId: string, filter?: { status?: RunStatus; workflowId?: string }): Promise<RunDoc[]> {
     const query: Record<string, unknown> = { tenantId };
     if (filter?.status) query.status = filter.status;
+    if (filter?.workflowId) query.workflowId = filter.workflowId;
     const docs = await this.runs().find(query).sort({ createdAt: -1 }).toArray();
     return docs.map((d) => fromStored<RunDoc>(d as never)).filter((d) => d !== null);
   }
@@ -331,7 +333,7 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     if (!run) return null;
     const now = new Date();
     const doc = await this.attempts().findOneAndUpdate(
-      { runId, stepId, kind: patch.kind, attempt },
+      { tenantId, runId, stepId, kind: patch.kind, attempt },
       {
         $set: { tenantId, ...patch, updatedAt: now },
         $setOnInsert: { _id: randomUUID(), runId, stepId, attempt, createdAt: now },
@@ -364,7 +366,7 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     if (!run) return null;
     const now = new Date();
     const doc = await this.stepStates().findOneAndUpdate(
-      { runId, stepId },
+      { tenantId, runId, stepId },
       {
         $set: { tenantId, stepKind, status, ...(label !== undefined ? { label } : {}), updatedAt: now },
         $setOnInsert: { _id: randomUUID(), runId, stepId, createdAt: now },

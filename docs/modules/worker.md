@@ -107,14 +107,13 @@ steps do not cause false stalled-job redeliveries.
    persisting `kind: "compensate"` attempts. All succeed -> `compensated`;
    a compensation failure (or nothing compensable) -> `failed` (Section 6).
 
-## What is not built yet
+## Current MVP boundaries
 
-- Real HTTP calls and real compensation side effects (handlers remain
-  deterministic simulations for the demo).
-- API run endpoints that create runs and enqueue `{ runId, tenantId }`
-  jobs (Member 2, Week 3) — until then runs can be created through
-  `@workflow/data` and enqueued manually.
-- Live-Mongo/Redis integration tests under Docker Compose.
+- `http_request` and `custom_task` handlers are deterministic simulations
+  (no outbound network HTTP calls or real payment/inventory mutations).
+- Automated CI/sandbox suites run against `InMemoryWorkflowRepository`;
+  live MongoDB + Redis execution is verified via Docker Compose (see
+  [`docs/TESTING.md`](../TESTING.md) and [`docs/KNOWN_LIMITATIONS.md`](../KNOWN_LIMITATIONS.md)).
 
 ## Recovery and audit
 

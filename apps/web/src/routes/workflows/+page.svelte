@@ -130,8 +130,8 @@
   }
 </script>
 
-<div style="padding: 28px; max-width: 1300px; margin: 0 auto; width: 100%;">
-  <div style="display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 24px;">
+<div class="workflows-page">
+  <div class="workflows-page-header">
     <div>
       <h1 style="font-size: 22px; font-weight: 700; color: var(--text-primary); margin: 0 0 6px;">
         Workflows
@@ -141,49 +141,59 @@
       </p>
     </div>
 
-    <div style="display: flex; gap: 10px;">
-      <button class="btn btn-secondary btn-sm" onclick={loadWorkflows} disabled={loading}>
-        <span>🔄</span>
+    <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+      <button type="button" class="btn btn-secondary btn-sm" onclick={loadWorkflows} disabled={loading}>
+        <span aria-hidden="true">🔄</span>
         <span>Refresh</span>
       </button>
-      <button class="btn btn-primary btn-sm" onclick={() => (showCreateModal = true)}>
-        <span>+</span>
+      <button type="button" class="btn btn-primary btn-sm" onclick={() => (showCreateModal = true)}>
+        <span aria-hidden="true">+</span>
         <span>New Workflow</span>
       </button>
     </div>
   </div>
 
   {#if errorMessage}
-    <div style="padding: 12px 16px; background: #fff0eb; border: 1px solid #ffd4c7; border-radius: 8px; margin-bottom: 20px; color: #b03814; font-size: 12px;">
-      ⚠️ {errorMessage}
+    <div style="padding: 12px 16px; background: #fff0eb; border: 1px solid #ffd4c7; border-radius: 8px; margin-bottom: 20px; color: #991b1b; font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;" role="alert">
+      <span><span aria-hidden="true">⚠️</span> {errorMessage}</span>
+      <button type="button" class="btn btn-secondary btn-sm" onclick={loadWorkflows}>Retry</button>
     </div>
   {/if}
 
   <!-- Filters and Search Toolbar -->
-  <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px;">
-    <div style="display: flex; gap: 6px;">
+  <div class="workflows-toolbar">
+    <div style="display: flex; gap: 6px; flex-wrap: wrap;" role="group" aria-label="Filter workflows by status">
       <button
+        type="button"
         class="btn btn-sm {statusFilter === 'all' ? 'btn-primary' : 'btn-secondary'}"
+        aria-pressed={statusFilter === "all"}
         onclick={() => (statusFilter = "all")}
       >
         All ({workflows.length})
       </button>
       <button
+        type="button"
         class="btn btn-sm {statusFilter === 'published' ? 'btn-primary' : 'btn-secondary'}"
+        aria-pressed={statusFilter === "published"}
         onclick={() => (statusFilter = "published")}
       >
         Published ({workflows.filter((w) => w.status === "published").length})
       </button>
       <button
+        type="button"
         class="btn btn-sm {statusFilter === 'draft' ? 'btn-primary' : 'btn-secondary'}"
+        aria-pressed={statusFilter === "draft"}
         onclick={() => (statusFilter = "draft")}
       >
         Drafts ({workflows.filter((w) => w.status === "draft").length})
       </button>
     </div>
 
-    <div style="width: 280px;">
+    <div class="workflows-search-wrap">
+      <label class="sr-only" for="workflows-search-input">Filter workflows by name or ID</label>
       <input
+        id="workflows-search-input"
+        type="search"
         class="form-input"
         style="width: 100%; height: 32px; font-size: 12px;"
         placeholder="Filter by name or ID..."
@@ -286,6 +296,7 @@
     class="modal-backdrop"
     role="dialog"
     aria-modal="true"
+    aria-labelledby="workflows-create-modal-title"
     tabindex="-1"
     onclick={(e) => {
       if (e.target === e.currentTarget) showCreateModal = false;
@@ -296,10 +307,10 @@
   >
     <div class="modal-dialog">
       <div class="modal-header">
-        <h3 style="margin: 0; font-size: 15px; font-weight: 700; color: var(--text-primary);">
+        <h2 id="workflows-create-modal-title" style="margin: 0; font-size: 15px; font-weight: 700; color: var(--text-primary);">
           Create New Workflow
-        </h3>
-        <button class="btn-icon" onclick={() => (showCreateModal = false)}>✕</button>
+        </h2>
+        <button type="button" class="btn-icon" aria-label="Close create workflow dialog" onclick={() => (showCreateModal = false)}>✕</button>
       </div>
 
       <div class="modal-body">
@@ -364,3 +375,46 @@
     ondismiss={() => (toastMessage = null)}
   />
 {/if}
+
+<style>
+  .workflows-page {
+    padding: 28px;
+    max-width: 1300px;
+    margin: 0 auto;
+    width: 100%;
+  }
+
+  .workflows-page-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 24px;
+  }
+
+  .workflows-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+  }
+
+  .workflows-search-wrap {
+    width: 280px;
+    max-width: 100%;
+    flex: 1 1 220px;
+  }
+
+  @media (max-width: 768px) {
+    .workflows-page {
+      padding: 16px;
+    }
+
+    .workflows-search-wrap {
+      width: 100%;
+    }
+  }
+</style>
