@@ -5,14 +5,17 @@
   "workspaces": ["packages/*", "apps/*"],
   "engines": { "node": ">=20" },
   "scripts": {
-    "postinstall": "npm run build -w @workflow/config -w @workflow/shared",
+    "postinstall": "npm run build -w @workflow/config -w @workflow/shared -w @workflow/data",
     "infra:up": "docker compose up -d",
     "infra:down": "docker compose down",
     "dev:api": "npm --workspace @workflow/api run dev",
     "dev:web": "npm --workspace @workflow/web run dev",
     "dev:worker": "npm --workspace @workflow/worker run dev",
     "build": "npm run build --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present",
-    "check": "npm --workspace @workflow/web run check"
+    "seed": "npm run build -w @workflow/data && node packages/data/dist/seed-cli.js",
+    "test": "npm run test --workspaces --if-present && npm run test:e2e",
+    "test:e2e": "tsx --test tests/e2e-integration.test.ts",
+    "check": "npm --workspace @workflow/web run check",
+    "demo": "npm run build && node --test apps/worker/dist/demo.test.js apps/worker/dist/recovery.test.js apps/worker/dist/orchestrator.test.js"
   }
 }

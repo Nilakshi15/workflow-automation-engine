@@ -1,0 +1,12 @@
+node_modules
+.git
+week4-review-inputs
+.env
+.env.*
+!.env.example
+dist
+build
+.svelte-kit
+coverage
+docs-site
+*.tsbuildinfo

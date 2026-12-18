@@ -1,0 +1,25 @@
+{
+  "description": "Golden question set for indocs retrieval evaluation (blueprint section I). Each question names the document that must appear in the top results. Run: node scripts/evaluate-search.mjs",
+  "questions": [
+    { "q": "How do retries and backoff work?", "expect": "docs/modules/worker.md" },
+    { "q": "What happens when a step fails?", "expect": "docs/modules/worker.md" },
+    { "q": "How is tenant isolation enforced?", "expect": "docs/modules/data.md" },
+    { "q": "Which MongoDB indexes exist?", "expect": "docs/modules/data.md" },
+    { "q": "How do I publish a workflow?", "expect": "docs/modules/api.md" },
+    { "q": "How do I start a run with idempotency?", "expect": "docs/modules/api.md" },
+    { "q": "How do I cancel a run?", "expect": "docs/modules/api.md" },
+    { "q": "What is the API error format?", "expect": "docs/TECHNICAL.md" },
+    { "q": "Which step kinds are supported?", "expect": "docs/modules/shared.md" },
+    { "q": "How do I run the project locally?", "expect": "docs/SETUP.md" },
+    { "q": "What environment variables are needed?", "expect": "docs/SETUP.md" },
+    { "q": "How does the worker execute a DAG?", "expect": "docs/modules/worker.md" },
+    { "q": "What happens if the worker crashes or a job is delivered twice?", "expect": "docs/modules/data.md" },
+    { "q": "Who owns the frontend?", "expect": "docs/FAQ.md" },
+    { "q": "How does the frontend poll run status?", "expect": "docs/modules/web.md" },
+    { "q": "What are the run and step statuses?", "expect": "docs/TECHNICAL.md" },
+    { "q": "How is the system architected?", "expect": "docs/ARCHITECTURE.md" },
+    { "q": "How do I add documentation?", "expect": "docs/FAQ.md" },
+    { "q": "retrys and backof", "expect": "docs/modules/worker.md" },
+    { "q": "compensaton after failure", "expect": "docs/modules/worker.md" }
+  ]
+}
