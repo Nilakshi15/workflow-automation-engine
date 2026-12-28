@@ -1,8 +1,54 @@
 # Deployment and Operations Guide
 
-This guide covers both the **supported Week 4 local Docker-backed demo/development deployment** and **provider-neutral staging/production builds** (`docker/*.Dockerfile` and Node.js production start scripts).
+This guide covers the **live free-tier cloud deployment (`v1.0.0`)**, the **local Docker-backed demo/development environment**, and **provider-neutral container builds** (`docker/*.Dockerfile`).
 
-> **Honest Delivery Status:** The supported Week 4 target is a local Docker-backed environment (MongoDB 8 replica set `rs0` and Redis 7 in Docker Compose; API, Worker, and SvelteKit Web running as Node processes). This repository does not include Terraform/Kubernetes cloud manifests, TLS termination, managed secrets integration, or production OIDC/JWT authentication. Treat `AUTH_MODE=dev` and seeded `demo-tenant` credentials as development/demo-only.
+> **Deployment Status (`v1.0.0`):** Deployed and verified end-to-end by **Nilakshi Patil** on free-tier cloud services (Vercel + Render + MongoDB Atlas M0 + Upstash Redis TLS) with no secrets committed. Because the demo uses `AUTH_MODE=dev` and `SEED_DEMO_DATA=true`, treat `demo-tenant` / `demo-user` as development/demo-only.
+
+---
+
+## 0. Live Cloud Demo Deployment (Free Tier)
+
+| Component | Platform & Configuration |
+|---|---|
+| **Frontend (`apps/web`)** | **Vercel** (Hobby Free Tier) — [https://workflow-automation-engine-snowy.vercel.app](https://workflow-automation-engine-snowy.vercel.app) • Root Directory: `apps/web` • Node: `22.x` • Adapter: `@sveltejs/adapter-vercel` |
+| **Install Command (Vercel)** | `cd ../.. && npm ci --ignore-scripts` *(avoids root `postinstall` skipping `@workflow/config` / `@workflow/data` deps when scoped to `apps/web`)* |
+| **Build Command (Vercel)** | `cd ../.. && npm run build -w @workflow/shared -w @workflow/web` |
+| **Backend API + Worker** | **Render** (Free Web Service, `main`, Virginia US East) — [https://workflow-automation-engine-tpw5.onrender.com](https://workflow-automation-engine-tpw5.onrender.com) • Health Check: `/health/live` |
+| **Build Command (Render)** | `npm ci --include=dev --ignore-scripts && npm run build -w @workflow/config -w @workflow/shared -w @workflow/data -w @workflow/api -w @workflow/worker` *(`--include=dev` ensures `@types/node` and `typescript` are installed when `NODE_ENV=production`)* |
+| **Start Command (Render)** | `bash -c "node apps/api/dist/server.js & node apps/worker/dist/main.js & wait -n"` |
+| **Database** | **MongoDB Atlas** (M0 Free, AWS `US_EAST_1`), database `workflow_engine`, user `workflow_app` (`readWrite` on `workflow_engine`) |
+| **Queue** | **Upstash Redis** (Free tier, `us-east-1`), TLS `rediss://` endpoint for BullMQ queue `workflow-runs` |
+
+### Cloud Demo Environment Variables (Placeholders Only)
+
+**Vercel (`apps/web`):**
+- `API_URL=https://workflow-automation-engine-tpw5.onrender.com`
+
+**Render (`apps/api` + `apps/worker`):**
+- `NODE_ENV=production`
+- `AUTH_MODE=dev`
+- `SEED_DEMO_DATA=true`
+- `WORKFLOW_QUEUE_NAME=workflow-runs`
+- `WORKER_CONCURRENCY=2`
+- `MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>.mongodb.net/workflow_engine?retryWrites=true&w=majority`
+- `REDIS_URL=rediss://default:<password>@<endpoint>.upstash.io:6379`
+
+*(Never commit real credentials, tokens, or `.env` files. Leave `PORT` unset on Render so the platform injects it automatically.)*
+
+### Verified Live Demo Checks (`2026-12-28`)
+
+- `GET /health/live` -> `200 OK` (`{"status":"ok"}`)
+- `GET /health/ready` -> `200 OK` (`{"status":"ready","checks":{"store":"ok"}}`)
+- Render logs confirm `Connected to MongoDB; workflow repository ready.`, `Workflow API listening on port 10000`, and `worker.ready` (`queue: "workflow-runs"`) with zero post-deploy `WRONGPASS` or `ECONNRESET` errors
+- `GET /api/workflows` and `GET /api/runs?limit=10` via the public Vercel `/api/*` proxy -> `200 OK`
+- End-to-end execution of `Order Fulfillment Saga` (`v1`, run `849b18a7-d3ec-4359-aa42-90ea4d50e3fa`) via Vercel proxy -> `202 Accepted` (`783 ms`), direct BullMQ worker pickup (`78 ms`), all 4 steps `succeeded` (`401 ms`)
+
+### Cloud Troubleshooting & Free-Tier Notes
+
+- **Vercel `Cannot find module 'dotenv'` / `'mongodb'`:** Caused by root `postinstall` running during an `apps/web`-scoped install. Fix via Install Command `cd ../.. && npm ci --ignore-scripts` and Build Command `cd ../.. && npm run build -w @workflow/shared -w @workflow/web`.
+- **Render `Cannot find name 'node:test'` / `Property 'unref' does not exist on type 'number'`:** Caused by `NODE_ENV=production` omitting `devDependencies` (`@types/node`). Fix with `npm ci --include=dev --ignore-scripts`.
+- **Upstash Redis `ECONNRESET` or `WRONGPASS`:** Upstash requires TLS **`rediss://`** (double `s`, not `redis://`) and the exact primary `ioredis` URL (`rediss://default:<password>@<host>:6379`).
+- **Free-tier limitations:** Render Free Web Services sleep after 15 minutes of inactivity (~30–60s cold start) and share 512 MB RAM between API and Worker; Upstash Redis Free allows 500,000 commands/month.
 
 ---
 

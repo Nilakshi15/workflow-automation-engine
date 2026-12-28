@@ -1,6 +1,6 @@
 # Data & Tenancy Module (`packages/data`)
 
-**Assigned Owner:** Shriyash (Member 4 — see [Member 4 report](../member-progress/member-4-data-tenancy.md) for Git attribution details)
+**Ownership & Attribution:** Originally assigned to Shriyash (did not contribute to implementation); completed by **Nilakshi Patil** with foundational Week 1–2 commits by `geethudinoyt` and tests/fixes by `Nilakshi15` and `virtual` (see [Member 4 report](../member-progress/member-4-data-tenancy.md)).
 **Stack:** TypeScript, MongoDB 8 official driver (`mongodb` ^6.0.0), Zod 4, `@workflow/shared`
 
 ## Collections & Indexes (`docs/DATA_MODEL.md`)

@@ -114,7 +114,22 @@
 - **Dependencies on other members:**
   - Depends on `@workflow/shared` schemas/statuses (Member 5 / shared contract), Express REST endpoints and error shapes in `apps/api` (Member 2), and run/step/attempt persistence populated by `apps/worker` & `@workflow/data` (Members 3 & 4).
 - **Current completion status:**
-  - **Implemented:** Multi-page editor, inspector, validation, publish, run controls, filters, timeline, cancel modal.
-  - **Integrated:** Fully reconciled in `apps/web` with all backend endpoints and shared types.
-  - **Tested:** 52/52 `@workflow/web` unit/store tests, `svelte-check` (0 errors), and Vite production build pass. (Live browser E2E against running Docker MongoDB/Redis is pending manual stack rehearsal.)
-  - **Pending (Week 4):** UI display of `GET /api/runs/:id/events` audit trace tab and published-versions inspector modal (API helpers already wired in `api.ts`).
+  - **Implemented & Integrated:** Multi-page editor, inspector, validation, publish, run controls, filters, timeline, cancel modal, Week 4 Audit Trace Events tab, and immutable Versions modal.
+  - **Tested:** 60/60 `@workflow/web` unit/store tests, `svelte-check` (0 errors, 0 warnings), Vite production build, and live cloud demo end-to-end verification pass.
+
+---
+
+### Integration and Technical Coordination — Nilakshi Patil
+
+- Integrating independently developed modules across frontend, backend API, background worker, data layer, and shared contracts.
+- Reviewing and combining different team members' implementations across weekly milestones (`integration/week1-complete`, `integration/week2-week3-audit`, `integration/week4-consolidation`).
+- Resolving cross-module compatibility issues, identifying and fixing integration-related bugs (including the MongoDB `upsertStepAttempt` `$set`/`$setOnInsert` conflict), and performing regression and end-to-end testing.
+- Coordinating integration activities, maintaining a working integrated project, and completing additional implementation responsibilities originally assigned to Shriyash.
+
+### Cloud Demo Deployment & Setup — Nilakshi Patil
+
+- Deployed frontend (`apps/web`) on **Vercel**: [https://workflow-automation-engine-snowy.vercel.app](https://workflow-automation-engine-snowy.vercel.app)
+- Deployed backend API (`apps/api`) and BullMQ worker (`apps/worker`) on **Render**: [https://workflow-automation-engine-tpw5.onrender.com](https://workflow-automation-engine-tpw5.onrender.com)
+- Configured **MongoDB Atlas** (M0 Free, `workflow_engine`) and **Upstash Redis** (Free TLS `rediss://`) with secure environment variables (no secrets committed).
+- Troubleshot and resolved Vercel workspace `postinstall` resolution, Render `NODE_ENV=production` missing `@types/node` (`--include=dev`), and Redis TLS (`ECONNRESET`) / auth (`WRONGPASS`) issues.
+- Verified `/health/live`, `/health/ready`, Vercel `/api/*` proxy endpoints, `worker.ready`, live API workflow creation, BullMQ enqueueing/pickup (`78 ms`), and full end-to-end execution of `Order Fulfillment Saga` (`v1`, run `849b18a7-d3ec-4359-aa42-90ea4d50e3fa`, `succeeded`).

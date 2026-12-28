@@ -6,6 +6,8 @@ build independently.
 **Frontend:** Nilakshi | **Backend:** Moulya | **Reviewers:** Ruthvik (runs and steps), Shriyash
 (tenancy and data), Priya (shared types)
 
+> *Historical planning note:* The reviewer assignments in this Week 1 draft reflect the original kickoff plan. For actual completed contributions (including Member 4 work completed collaboratively and by Nilakshi Patil, as Shriyash did not contribute to implementation), see [`README.md`](../README.md#18-team-contributions--responsibilities) and [`docs/FINAL_PROJECT_REPORT.md`](FINAL_PROJECT_REPORT.md#14-team-contributions).
+
 **Status:** Proposed. Reviewed against the current code in `packages/shared` and `apps/api` (v1.0 was not).
 Approve or change the open decisions in section 9 by the **Week 1 checkpoint, Fri 13 Nov 2026**. Once
 approved, record the final version at `docs/api-contracts.md` and treat `packages/shared` as the source of truth.

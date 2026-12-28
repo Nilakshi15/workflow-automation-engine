@@ -2,7 +2,8 @@
 
 ### Member identity and responsibility
 
-- **Actual member name:** Shriyash (assigned owner in [`docs/API_CONTRACT.md`](../API_CONTRACT.md) and [`docs/TEAM_PLAN.md`](../TEAM_PLAN.md))
+- **Original planning assignment:** Shriyash (Member 4 in the original Week 1 planning docs [`docs/API_CONTRACT.md`](../API_CONTRACT.md) and [`docs/TEAM_PLAN.md`](../TEAM_PLAN.md); did not contribute to project implementation)
+- **Completed by:** **Nilakshi Patil** (`Nilakshi15`, integration, remaining assigned responsibilities, verification, and cloud MongoDB Atlas configuration), alongside foundational Week 1–2 `packages/data` commits authored collaboratively under `geethudinoyt` (Ruthvik, Member 3) and `virtual` (Moulya, Member 2)
 - **Assigned role:** Database & Multi-Tenancy Developer (Member 4)
 - **Main responsibilities:**
   - MongoDB data model design (`organizations`, `memberships`, `workflows`, `workflow_versions`, `runs`, `step_attempts`, `step_states`, `audit_events`).
@@ -11,7 +12,7 @@
   - Tenant membership verification (`authMode: "dev"`) and seeded demo tenant (`demo-tenant` / `demo-user`).
   - Tenant isolation tests and audit event persistence.
 
-> **Git attribution note (for manager transparency):** In the team's planning docs (`docs/API_CONTRACT.md`, `docs/TEAM_PLAN.md`), Data & Tenancy is assigned to **Shriyash** (Member 4). In the repository's Git commit history, the code commits implementing `packages/data` and `docs/DATA_MODEL.md` were authored under the Git identity of `geethudinoyt` (Ruthvik, Member 3) to keep Week 1–2 integration moving, with targeted fixes/tests also contributed by `Nilakshi15` (`c2ad6e8`) and `virtual` (`a5acca8`). No commits authored by a separate `Shriyash` Git account appear in the local Git history.
+> **Attribution note:** In the initial planning docs (`docs/API_CONTRACT.md`, `docs/TEAM_PLAN.md`), Data & Tenancy (Member 4) was originally assigned to **Shriyash**. However, Shriyash did not contribute to the actual project implementation, and no commits authored by a `Shriyash` account appear in Git history. Foundational Week 1–2 `packages/data` and `docs/DATA_MODEL.md` commits were authored under `geethudinoyt` (Ruthvik, Member 3), with targeted fixes/tests contributed by `Nilakshi15` (`c2ad6e8`) and `virtual` (`a5acca8`). **Nilakshi Patil** completed the remaining assigned responsibilities, Week 4 integration/verification, and live cloud demo MongoDB Atlas setup (`workflow_engine`).
 
 ---
 
@@ -88,4 +89,4 @@
 - **Current completion status:**
   - **Implemented & Integrated:** Full repository contract implemented for both Memory and MongoDB and wired into API and worker.
   - **Tested:** 23/23 unit, isolation, and mock-Mongo contract tests pass.
-  - **Pending (Week 4):** Live integration test execution against a running MongoDB 8 replica set (`docker compose up -d`) to verify `ensureIndexes()` and `MongoServerError 11000` behavior against real MongoDB (not available in the current offline/sandbox test environment).
+  - **Verified in live cloud demo (`2026-12-28`):** Connected live to MongoDB Atlas M0 (`workflow_engine`), verified via `/health/ready`, persisted demo workflows/runs, and end-to-end execution of `Order Fulfillment Saga` (`849b18a7-d3ec-4359-aa42-90ea4d50e3fa`).

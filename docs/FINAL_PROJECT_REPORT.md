@@ -1,8 +1,10 @@
 # Final Project Report — Workflow Automation Engine
 
 **Project Name:** Workflow Automation Engine (FlowForge)
-**Consolidation Branch:** `integration/week4-consolidation`
-**Consolidation Date:** 2026-12-11 (Schedule: Weeks 1–4, Demo Checkpoint: 4 December)
+**Release Version:** `v1.0.0` (deployed from `main`, consolidated from `integration/week4-consolidation`)
+**Live Frontend:** [https://workflow-automation-engine-snowy.vercel.app](https://workflow-automation-engine-snowy.vercel.app)
+**Live Backend API:** [https://workflow-automation-engine-tpw5.onrender.com](https://workflow-automation-engine-tpw5.onrender.com)
+**Consolidation Date:** 2026-12-11 • **Live Cloud Demo Verification Date:** 2026-12-28
 
 ---
 
@@ -47,10 +49,11 @@ Multi-step business processes (for example: reserve inventory → charge payment
 
 | Layer | Technology |
 |---|---|
-| Frontend | SvelteKit 2, Svelte 5, TypeScript, Tailwind CSS 4, Svelte Flow (`@xyflow/svelte`), `@sveltejs/adapter-node` |
-| Backend API | Node.js (>=20, tested on Node 22), Express 5, TypeScript, Zod |
-| Worker & Queue | BullMQ 5, `ioredis`, Redis 7 |
-| Database | MongoDB 8 (single-node replica set `rs0`), `mongodb` official driver |
+| Frontend | SvelteKit 2, Svelte 5, TypeScript, Tailwind CSS 4, Svelte Flow (`@xyflow/svelte`), `@sveltejs/adapter-vercel` (cloud demo) / `@sveltejs/adapter-node` (container builds) |
+| Backend API | Node.js (>=20, tested & deployed on Node 22), Express 5, TypeScript, Zod |
+| Worker & Queue | BullMQ 5, `ioredis`, Redis 7 (Upstash Redis TLS in cloud demo; Docker Redis locally) |
+| Database | MongoDB 8 (MongoDB Atlas M0 in cloud demo; single-node replica set `rs0` locally), `mongodb` official driver |
+| Cloud Hosting | Vercel (Frontend), Render Free Web Service (API + BullMQ Worker) |
 | Monorepo & Tooling | npm workspaces, TypeScript 5.9, `tsx`, `node --test`, `svelte-check`, Docker Compose, GitHub Actions |
 
 ## 6. System Architecture
@@ -112,17 +115,37 @@ Verification covers unit tests, contract/index tests, tenant-isolation tests, AP
 
 > **Honest Scope Note:** The 186 automated unit/E2E tests in `npm test` run against `InMemoryWorkflowRepository` and mock/in-process queue callbacks so CI passes without external service containers. Live MongoDB 8 (`rs0`), Redis 7, BullMQ, Express API, Worker, and built SvelteKit server integration was verified locally against Docker Compose using an isolated test database (`workflow_engine_audit_test`). See [Testing Guide](TESTING.md) and [Known Limitations](KNOWN_LIMITATIONS.md).
 
-## 13. Deployment Procedure
+## 13. Live Cloud Demo Deployment & Verification
 
-See [Deployment Guide](DEPLOYMENT.md) and [Environment Variables](ENVIRONMENT_VARIABLES.md) for node startup commands, `docker/*.Dockerfile` container builds, MongoDB/Redis prerequisites, health probes (`/health/live`, `/health/ready`), and production configuration (`SEED_DEMO_DATA=false`, `AUTH_MODE`, `API_URL`, `ORIGIN`, `CORS_ORIGIN`).
+The demo application is deployed and verified live on free-tier cloud infrastructure:
+- **Frontend (Vercel):** [https://workflow-automation-engine-snowy.vercel.app](https://workflow-automation-engine-snowy.vercel.app)
+- **Backend API & BullMQ Worker (Render Free Web Service):** [https://workflow-automation-engine-tpw5.onrender.com](https://workflow-automation-engine-tpw5.onrender.com)
+- **Database:** MongoDB Atlas M0 Free (`workflow_engine`)
+- **Queue:** Upstash Redis Free (TLS `rediss://`, queue `workflow-runs`)
+- **Live Verification (`2026-12-28`):** `/health/live` (`200`), `/health/ready` (`200`), `/api/workflows` and `/api/runs?limit=10` via Vercel proxy (`200`), and end-to-end execution of `Order Fulfillment Saga` (`v1`, run `849b18a7-d3ec-4359-aa42-90ea4d50e3fa`: `202` in `783 ms`, BullMQ worker pickup in `78 ms`, all 4 steps `succeeded` in `401 ms`).
+
+See [Deployment Guide](DEPLOYMENT.md) and [Environment Variables](ENVIRONMENT_VARIABLES.md) for exact Vercel/Render build commands, local Docker Compose startup, `docker/*.Dockerfile` container builds, health probes, and placeholder environment configuration.
 
 ## 14. Team Contributions
 
-- **Member 1 — Nilakshi Patil (`Nilakshi15`):** Frontend architecture, visual DAG studio, run history filters, audit trace tab, immutable versions modal, responsive navigation drawer, accessibility, and frontend test suites.
-- **Member 2 — Moulya (`virtual`):** Express API routes, Zod validation, §7 error envelope, idempotency conflict handling, run cancellation, API tests, and contract documentation.
-- **Member 3 — Ruthvik (`geethudinoyt`):** Worker state machines, registered handlers, backoff policy, DAG/saga orchestrator, recovery sweeps, heartbeat, graceful shutdown, structured JSON logging, and BullMQ job retention.
-- **Member 4 — Shriyash (assigned owner; Week 1–3 data layer authored collaboratively; Week 4 completed during consolidation):** Data model & indexes, `WorkflowRepository`, membership dev auth, defense-in-depth tenant scoping, idempotent `seedDemoData` (`npm run seed`), and expanded cross-tenant isolation tests.
-- **Member 5 — Priya (`pkpkpk182004`):** Monorepo configuration, `@workflow/shared` contracts, Docker Compose & health checks, GitHub Actions CI, E2E integration suite, deployment Dockerfiles, and documentation consolidation.
+- **Member 1 — Nilakshi Patil (`Nilakshi15`):** Frontend architecture, visual DAG studio, run history filters, audit trace tab, immutable versions modal, responsive navigation drawer, accessibility, frontend test suites, API Contract v1.1 authorship, team-wide integration & technical coordination, completion of remaining assigned Member 4 responsibilities, and live cloud demo deployment & verification.
+- **Member 2 — Moulya (`virtual`):** Express API routes, Zod validation, §7 error envelope, idempotency conflict handling, run cancellation, API tests, `mongo.test.ts` unique index assertion, and contract documentation.
+- **Member 3 — Ruthvik (`geethudinoyt`):** Worker state machines, registered handlers, backoff policy, DAG/saga orchestrator, recovery sweeps, heartbeat, graceful shutdown, structured JSON logging, BullMQ job retention, and foundational Week 1–2 `packages/data` / `docs/DATA_MODEL.md` implementation commits.
+- **Member 4 (Database & Multi-Tenancy — originally assigned to Shriyash):** Shriyash did not contribute to the project implementation. The foundational `packages/data` commits were authored collaboratively under `geethudinoyt`, `Nilakshi15` (`c2ad6e8`), and `virtual` (`a5acca8`), while **Nilakshi Patil** completed the remaining assigned work (integration, verification, and cloud MongoDB Atlas configuration).
+- **Member 5 — Priya (`pkpkpk182004`):** Monorepo configuration, `@workflow/shared` contract governance, Docker Compose health checks, GitHub Actions CI, PR #13 draft update & tenant isolation API tests, deployment Dockerfiles, and documentation consolidation.
+
+### Integration and Technical Coordination — Nilakshi Patil
+
+- Integrating independently developed modules across frontend, backend API, worker, data layer, and shared contracts.
+- Reviewing and combining different team members' implementations across weekly integration milestones (`integration/week1-complete`, `integration/week2-week3-audit`, `integration/week4-consolidation`).
+- Resolving cross-module compatibility issues, identifying and fixing integration bugs, and performing regression and end-to-end testing.
+- Coordinating integration activities, maintaining a working integrated repository, and completing additional implementation responsibilities originally assigned to Shriyash.
+
+### Cloud Demo Deployment & Setup — Nilakshi Patil
+
+- Deployed frontend on **Vercel** ([https://workflow-automation-engine-snowy.vercel.app](https://workflow-automation-engine-snowy.vercel.app)) and backend API + BullMQ worker on **Render** ([https://workflow-automation-engine-tpw5.onrender.com](https://workflow-automation-engine-tpw5.onrender.com)).
+- Configured **MongoDB Atlas** (M0 Free) and **Upstash Redis** (Free TLS `rediss://`), managed cloud environment variables securely, and resolved Vercel monorepo `postinstall`, Render `--include=dev` (`@types/node`), Redis TLS (`ECONNRESET`), and authentication (`WRONGPASS`) issues.
+- Verified `/health/live`, `/health/ready`, Vercel `/api/*` proxy routes, live API testing, BullMQ job enqueueing/pickup, and complete end-to-end workflow execution in the live cloud demo.
 
 ## 15. Challenges & Solutions
 
@@ -137,4 +160,4 @@ See [Known Limitations](KNOWN_LIMITATIONS.md) for verified MVP boundaries (simul
 
 ## 17. Conclusion
 
-The **Workflow Automation Engine** delivers a complete, tested, multi-tenant DAG workflow and saga orchestration MVP across all five team streams. Every workspace builds cleanly, 186 automated tests pass without skipped or relaxed assertions, and the repository is documented and ready for demonstration and provider-neutral deployment.
+The **Workflow Automation Engine** delivers a complete, tested, multi-tenant DAG workflow and saga orchestration platform. Every workspace builds cleanly, 186 automated tests pass without skipped or relaxed assertions, the full application is deployed and verified live on free-tier cloud infrastructure (Vercel, Render, MongoDB Atlas, and Upstash Redis), and the repository is submission-ready and documented for academic evaluation and portfolio presentation.
